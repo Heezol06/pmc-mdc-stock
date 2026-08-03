@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PMC Medicine Stock Register</title> 
+<title>PMC Medicine Stock Register</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -2504,8 +2504,101 @@ app.addEventListener('input', onFieldChange);
 app.addEventListener('change', onFieldChange);
 app.addEventListener('keydown', onKeyDown);
 
+/* ==== PMC offline-safe sync (drop-in) ==== */
+if(!Array.isArray(state.deletedEntryIds)) state.deletedEntryIds = [];
+if(!Array.isArray(state.deletedMedIds))   state.deletedMedIds   = [];
+
+function pmcBlob(){
+  return { medicines: state.medicines, entries: state.entries, recentMedIds: state.recentMedIds,
+    lastEntryId: state.lastEntryId, lang: state.lang, dark: state.dark, activityLog: state.activityLog,
+    deletedEntryIds: state.deletedEntryIds || [], deletedMedIds: state.deletedMedIds || [] };
+}
+function persist(){
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(pmcBlob())); localStorage.setItem('pmc_dirty','1'); }catch(e){}
+  pmcScheduleSync();
+}
+function pmcNewer(a,b){ const ta=(a&&(a.updatedAt||a.createdAt))||'', tb=(b&&(b.updatedAt||b.createdAt))||''; return tb>ta?b:a; }
+function pmcMergeById(A,B){ const m=new Map(); (A||[]).forEach(x=>m.set(x.id,x)); (B||[]).forEach(x=>m.set(x.id,m.has(x.id)?pmcNewer(m.get(x.id),x):x)); return Array.from(m.values()); }
+function pmcRecalcChains(st){ const byMed={}; st.entries.forEach(e=>{(byMed[e.medId]=byMed[e.medId]||[]).push(e);});
+  Object.keys(byMed).forEach(id=>{ const list=byMed[id]; let run=list[0].prevStock;
+    list.forEach(e=>{ e.prevStock=run; run=e.type==='in'?run+e.qty:run-e.qty; e.stockAfter=run; });
+    const med=st.medicines.find(m=>m.id===id); if(med) med.stock=run; }); }
+function pmcMerge(base, incoming){
+  if(!incoming||!Array.isArray(incoming.medicines)) return base;
+  const delE=new Set([...(base.deletedEntryIds||[]),...(incoming.deletedEntryIds||[])]);
+  const delM=new Set([...(base.deletedMedIds||[]),...(incoming.deletedMedIds||[])]);
+  let entries=pmcMergeById(base.entries,incoming.entries).filter(e=>!delE.has(e.id));
+  entries.sort((a,b)=>{const ca=a.createdAt||'',cb=b.createdAt||'';return ca===cb?String(a.id).localeCompare(String(b.id)):(ca<cb?-1:1);});
+  const medicines=pmcMergeById(base.medicines,incoming.medicines).filter(m=>!delM.has(m.id));
+  const activityLog=pmcMergeById(base.activityLog,incoming.activityLog).sort((a,b)=>(a.ts||'')<(b.ts||'')?-1:((a.ts||'')>(b.ts||'')?1:0));
+  const out={ medicines, entries, activityLog,
+    recentMedIds:(incoming.recentMedIds&&incoming.recentMedIds.length?incoming.recentMedIds:base.recentMedIds)||[],
+    deletedEntryIds:Array.from(delE), deletedMedIds:Array.from(delM),
+    lastEntryId: entries.length?entries[entries.length-1].id:null, lang: base.lang, dark: base.dark };
+  pmcRecalcChains(out); return out;
+}
+function pmcAdopt(blob){
+  state.medicines=blob.medicines; state.entries=Array.isArray(blob.entries)?blob.entries:[];
+  state.recentMedIds=Array.isArray(blob.recentMedIds)?blob.recentMedIds:[]; state.lastEntryId=blob.lastEntryId||null;
+  state.activityLog=Array.isArray(blob.activityLog)?blob.activityLog:[];
+  state.deletedEntryIds=Array.isArray(blob.deletedEntryIds)?blob.deletedEntryIds:[];
+  state.deletedMedIds=Array.isArray(blob.deletedMedIds)?blob.deletedMedIds:[];
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(pmcBlob())); }catch(e){} render();
+}
+function pmcPull(){
+  if(SB_READY()) return fetch(`${SUPABASE_URL}/rest/v1/app_state?id=eq.1&select=data`,{headers:SB_HEADERS()})
+    .then(r=>{if(!r.ok)throw 0;return r.json();}).then(rows=>(rows&&rows[0]&&rows[0].data)||null);
+  if(!GAS_URL.includes('REPLACE-WITH')) return fetch(`${GAS_URL}?key=${encodeURIComponent(GAS_KEY)}`).then(r=>r.ok?r.json():null).catch(()=>null);
+  return Promise.resolve(null);
+}
+function pmcPush(payload){
+  const tasks=[];
+  if(SB_READY()) tasks.push(fetch(`${SUPABASE_URL}/rest/v1/app_state?id=eq.1`,{method:'PATCH',
+    headers:{...SB_HEADERS(),'Content-Type':'application/json',Prefer:'return=minimal'},
+    body:JSON.stringify({data:payload,updated_at:new Date().toISOString()})}).then(r=>{if(!r.ok)throw 0;}));
+  if(!GAS_URL.includes('REPLACE-WITH')){ const register=buildRegisterRows(state.entries);
+    tasks.push(fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body:JSON.stringify({key:GAS_KEY,...payload,register})}).catch(()=>{})); }
+  return Promise.all(tasks);
+}
+let pmcTimer=null, pmcBusy=false, pmcAgain=false, pmcRetry=null;
+function pmcScheduleSync(){ if(!navigator.onLine){ pmcBadge('offline'); return; } clearTimeout(pmcTimer); pmcTimer=setTimeout(pmcRunSync,400); }
+function pmcRunSync(){
+  if(!SB_READY() && GAS_URL.includes('REPLACE-WITH')) return;
+  if(!navigator.onLine){ pmcBadge('offline'); return; }
+  if(pmcBusy){ pmcAgain=true; return; }
+  pmcBusy=true; pmcBadge('saving');
+  const dirty=(()=>{try{return localStorage.getItem('pmc_dirty')==='1';}catch(e){return false;}})();
+  pmcPull().then(server=>{
+      if(server && Array.isArray(server.medicines) && server.medicines.length){
+        if(dirty) pmcAdopt(pmcMerge(pmcBlob(), server)); else pmcAdopt(server);
+      }
+      return pmcPush(pmcBlob());
+    }).then(()=>{ try{localStorage.removeItem('pmc_dirty');}catch(e){} pmcBadge('synced'); })
+    .catch(()=>{ pmcBadge('offline'); clearTimeout(pmcRetry); pmcRetry=setTimeout(()=>{if(navigator.onLine)pmcRunSync();},15000); })
+    .finally(()=>{ pmcBusy=false; if(pmcAgain){pmcAgain=false; pmcScheduleSync();} });
+}
+function startAutoSync(){
+  pmcRunSync();
+  window.addEventListener('online', ()=>{ pmcBadge('saving'); pmcRunSync(); });
+  window.addEventListener('offline', ()=>pmcBadge('offline'));
+  document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && navigator.onLine) pmcRunSync(); });
+  setInterval(()=>{ if(navigator.onLine) pmcRunSync(); }, 60000);
+}
+function pmcBadge(kind){
+  let el=document.getElementById('pmcSyncBadge');
+  if(!el){ el=document.createElement('div'); el.id='pmcSyncBadge';
+    el.style.cssText='position:fixed;left:12px;bottom:12px;z-index:70;font:600 12px/1 system-ui,sans-serif;padding:7px 12px;border-radius:20px;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.25);transition:opacity .3s;opacity:0';
+    document.body.appendChild(el); }
+  const bn=state.lang==='bn';
+  if(kind==='saving'){ el.textContent=bn?'সংরক্ষণ হচ্ছে…':'Saving…'; el.style.background='#6B7280'; el.style.opacity='1'; }
+  else if(kind==='synced'){ el.textContent=bn?'সংরক্ষিত ✓':'Saved ✓'; el.style.background='#1F7A44'; el.style.opacity='1'; clearTimeout(el._t); el._t=setTimeout(()=>{el.style.opacity='0';},2000); }
+  else if(kind==='offline'){ el.textContent=bn?'অফলাইন — পরে সিঙ্ক হবে':'Offline — will sync'; el.style.background='#B23A2E'; el.style.opacity='1'; }
+}
+/* ==== end drop-in ==== */
+
 render();
-syncFromServer();
+startAutoSync();
 setTimeout(()=>{ state.isLoading = false; render(); }, 500);
 
 </script>

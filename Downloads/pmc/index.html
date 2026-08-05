@@ -2749,84 +2749,198 @@ app.addEventListener('keydown', onKeyDown);
 if(!Array.isArray(state.deletedEntryIds)) state.deletedEntryIds = [];
 if(!Array.isArray(state.deletedMedIds))   state.deletedMedIds   = [];
 
-function pmcBlob(){
-  return { medicines: state.medicines, entries: state.entries, recentMedIds: state.recentMedIds,
-    lastEntryId: state.lastEntryId, lang: state.lang, dark: state.dark, activityLog: state.activityLog,
-    deletedEntryIds: state.deletedEntryIds || [], deletedMedIds: state.deletedMedIds || [] };
+/* ==== PMC per-row data layer (Supabase tables: medicines / entries / activity_log) ==== */
+if(!Array.isArray(state.deletedEntryIds)) state.deletedEntryIds = [];
+if(!Array.isArray(state.deletedMedIds))   state.deletedMedIds   = [];
+
+const REST = () => `${SUPABASE_URL}/rest/v1`;
+function sbH(extra){ return Object.assign({ apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + SUPABASE_ANON_KEY }, extra||{}); }
+
+// GET every row, paging past the server's 1000-row cap.
+async function sbGetAll(pathWithSelect){
+  let out = [], offset = 0;
+  while(true){
+    const r = await fetch(`${REST()}/${pathWithSelect}&limit=1000&offset=${offset}`, { headers: sbH() });
+    if(!r.ok) throw new Error(`GET ${pathWithSelect} → ${r.status}`);
+    const rows = await r.json();
+    if(!rows.length) break;
+    out = out.concat(rows); offset += rows.length;
+  }
+  return out;
 }
+
+// ---- local cache (offline display) + change-tracking snapshot ----
+function cacheBlob(){
+  return { medicines: state.medicines, entries: state.entries, activityLog: state.activityLog,
+    recentMedIds: state.recentMedIds, lastEntryId: state.lastEntryId, lang: state.lang, dark: state.dark };
+}
+function snapshotState(){
+  return {
+    medicines: state.medicines.map(m=>({ id:m.id, name:m.name, usage:m.usage||0 })),
+    entries: state.entries.map(e=>({ id:e.id, medId:e.medId, medName:e.medName, type:e.type, qty:e.qty, date:e.date, adjust:!!e.adjust, createdAt:e.createdAt })),
+    logs: state.activityLog.map(a=>({ id:a.id })),
+  };
+}
+function byCreated(a,b){ const ca=a.createdAt||'', cb=b.createdAt||''; return ca===cb ? String(a.id).localeCompare(String(b.id)) : (ca<cb?-1:1); }
+
+// Rebuild each entry's prevStock/stockAfter from the medicine's live stock (view) minus its net.
+function recomputeChains(){
+  const byMed = {};
+  state.entries.forEach(e=>{ (byMed[e.medId]=byMed[e.medId]||[]).push(e); });
+  Object.keys(byMed).forEach(id=>{
+    const list = byMed[id].slice().sort(byCreated);
+    const med = state.medicines.find(m=>m.id===id);
+    const net = list.reduce((s,e)=>s+(e.type==='in'?e.qty:-e.qty),0);
+    let running = (med ? med.stock : 0) - net;   // opening balance
+    list.forEach(e=>{ e.prevStock=running; running = e.type==='in'?running+e.qty:running-e.qty; e.stockAfter=running; });
+  });
+}
+
+// ---- row builders ----
+function entryRow(e){ return { id:e.id, medicine_id:e.medId, med_name:e.medName, type:e.type, qty:e.qty, date:e.date, adjust:!!e.adjust, created_at:e.createdAt||new Date().toISOString() }; }
+function medRow(m){
+  const net = state.entries.filter(e=>e.medId===m.id).reduce((s,e)=>s+(e.type==='in'?e.qty:-e.qty),0);
+  return { id:m.id, name:m.name, opening_stock:(Number(m.stock)||0)-net, usage:m.usage||0 };
+}
+
+// ---- diff two snapshots into per-row operations ----
+function diffToOps(prev, cur){
+  const ops = [];
+  const pE = new Map(prev.entries.map(e=>[e.id,e])), cE = new Map(cur.entries.map(e=>[e.id,e]));
+  cur.entries.forEach(e=>{
+    const p = pE.get(e.id);
+    if(!p){ const full = state.entries.find(x=>x.id===e.id); if(full) ops.push({op:'insert', table:'entries', id:e.id, data:entryRow(full)}); }
+    else if(p.type!==e.type || p.qty!==e.qty || p.date!==e.date || p.medName!==e.medName){
+      ops.push({op:'patch', table:'entries', id:e.id, data:{ type:e.type, qty:e.qty, date:e.date, med_name:e.medName }});
+    }
+  });
+  prev.entries.forEach(e=>{ if(!cE.has(e.id)) ops.push({op:'delete', table:'entries', id:e.id}); });
+
+  const pM = new Map(prev.medicines.map(m=>[m.id,m])), cM = new Map(cur.medicines.map(m=>[m.id,m]));
+  cur.medicines.forEach(m=>{
+    const p = pM.get(m.id);
+    if(!p){ const full = state.medicines.find(x=>x.id===m.id); if(full) ops.push({op:'insert', table:'medicines', id:m.id, data:medRow(full)}); }
+    else if(p.name!==m.name || p.usage!==m.usage){ ops.push({op:'patch', table:'medicines', id:m.id, data:{ name:m.name, usage:m.usage||0 }}); }
+  });
+  prev.medicines.forEach(m=>{ if(!cM.has(m.id)) ops.push({op:'delete', table:'medicines', id:m.id}); });
+
+  const pL = new Set(prev.logs.map(a=>a.id)), cL = new Set(cur.logs.map(a=>a.id));
+  cur.logs.forEach(a=>{ if(!pL.has(a.id)){ const f = state.activityLog.find(x=>x.id===a.id); if(f) ops.push({op:'insert', table:'activity_log', id:a.id, data:{ id:f.id, ts:f.ts, summary:f.summary, cat:f.cat }}); } });
+  prev.logs.forEach(a=>{ if(!cL.has(a.id)) ops.push({op:'delete', table:'activity_log', id:a.id}); });
+  return ops;
+}
+
+// ---- outbox (survives offline / restarts) ----
+function loadOutbox(){ try{ const r=localStorage.getItem('pmc_outbox'); const a=r?JSON.parse(r):[]; return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+function saveOutbox(){ try{ localStorage.setItem('pmc_outbox', JSON.stringify(state.outbox||[])); }catch(e){} }
+
+let lastSynced = null;
+
+// persist() is called by every action. Local first (safety), then queue the row-level change, then flush.
 function persist(){
-  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(pmcBlob())); localStorage.setItem('pmc_dirty','1'); }catch(e){}
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(cacheBlob())); }catch(e){}
+  if(!Array.isArray(state.outbox)) state.outbox = loadOutbox();
+  const cur = snapshotState();
+  if(lastSynced){
+    const ops = diffToOps(lastSynced, cur);
+    if(ops.length){ state.outbox = state.outbox.concat(ops); saveOutbox(); }
+  }
+  lastSynced = cur;
   logSync(navigator.onLine ? SL().slSaved : SL().slSavedOffline, navigator.onLine ? 'save' : 'offline');
-  pmcScheduleSync();
+  scheduleFlush();
 }
-function pmcNewer(a,b){ const ta=(a&&(a.updatedAt||a.createdAt))||'', tb=(b&&(b.updatedAt||b.createdAt))||''; return tb>ta?b:a; }
-function pmcMergeById(A,B){ const m=new Map(); (A||[]).forEach(x=>m.set(x.id,x)); (B||[]).forEach(x=>m.set(x.id,m.has(x.id)?pmcNewer(m.get(x.id),x):x)); return Array.from(m.values()); }
-function pmcRecalcChains(st){ const byMed={}; st.entries.forEach(e=>{(byMed[e.medId]=byMed[e.medId]||[]).push(e);});
-  Object.keys(byMed).forEach(id=>{ const list=byMed[id]; let run=list[0].prevStock;
-    list.forEach(e=>{ e.prevStock=run; run=e.type==='in'?run+e.qty:run-e.qty; e.stockAfter=run; });
-    const med=st.medicines.find(m=>m.id===id); if(med) med.stock=run; }); }
-function pmcMerge(base, incoming){
-  if(!incoming||!Array.isArray(incoming.medicines)) return base;
-  const delE=new Set([...(base.deletedEntryIds||[]),...(incoming.deletedEntryIds||[])]);
-  const delM=new Set([...(base.deletedMedIds||[]),...(incoming.deletedMedIds||[])]);
-  let entries=pmcMergeById(base.entries,incoming.entries).filter(e=>!delE.has(e.id));
-  entries.sort((a,b)=>{const ca=a.createdAt||'',cb=b.createdAt||'';return ca===cb?String(a.id).localeCompare(String(b.id)):(ca<cb?-1:1);});
-  const medicines=pmcMergeById(base.medicines,incoming.medicines).filter(m=>!delM.has(m.id));
-  const activityLog=pmcMergeById(base.activityLog,incoming.activityLog).sort((a,b)=>(a.ts||'')<(b.ts||'')?-1:((a.ts||'')>(b.ts||'')?1:0));
-  const out={ medicines, entries, activityLog,
-    recentMedIds:(incoming.recentMedIds&&incoming.recentMedIds.length?incoming.recentMedIds:base.recentMedIds)||[],
-    deletedEntryIds:Array.from(delE), deletedMedIds:Array.from(delM),
-    lastEntryId: entries.length?entries[entries.length-1].id:null, lang: base.lang, dark: base.dark };
-  pmcRecalcChains(out); return out;
+
+// ---- send one operation ----
+async function sendOp(op){
+  const base = `${REST()}/${op.table}`;
+  if(op.op==='insert'){
+    const r = await fetch(`${base}?on_conflict=id`, { method:'POST', headers: sbH({'Content-Type':'application/json', Prefer:'resolution=merge-duplicates,return=minimal'}), body: JSON.stringify(op.data) });
+    if(!r.ok) throw new Error(`insert ${op.table} ${r.status}`);
+  } else if(op.op==='patch'){
+    const r = await fetch(`${base}?id=eq.${encodeURIComponent(op.id)}`, { method:'PATCH', headers: sbH({'Content-Type':'application/json', Prefer:'return=minimal'}), body: JSON.stringify(op.data) });
+    if(!r.ok) throw new Error(`patch ${op.table} ${r.status}`);
+  } else if(op.op==='delete'){
+    const r = await fetch(`${base}?id=eq.${encodeURIComponent(op.id)}`, { method:'DELETE', headers: sbH({Prefer:'return=minimal'}) });
+    if(!r.ok) throw new Error(`delete ${op.table} ${r.status}`);
+  }
 }
-function pmcAdopt(blob){
-  state.medicines=blob.medicines; state.entries=Array.isArray(blob.entries)?blob.entries:[];
-  state.recentMedIds=Array.isArray(blob.recentMedIds)?blob.recentMedIds:[]; state.lastEntryId=blob.lastEntryId||null;
-  state.activityLog=Array.isArray(blob.activityLog)?blob.activityLog:[];
-  state.deletedEntryIds=Array.isArray(blob.deletedEntryIds)?blob.deletedEntryIds:[];
-  state.deletedMedIds=Array.isArray(blob.deletedMedIds)?blob.deletedMedIds:[];
-  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(pmcBlob())); }catch(e){} render();
+
+let flushBusy=false, flushAgain=false, flushTimer=null, flushRetry=null;
+function scheduleFlush(){ if(!navigator.onLine){ pmcBadge('offline'); return; } clearTimeout(flushTimer); flushTimer=setTimeout(flushOutbox, 300); }
+async function flushOutbox(){
+  if(!SB_READY() || !navigator.onLine){ if(!navigator.onLine) pmcBadge('offline'); return; }
+  if(flushBusy){ flushAgain=true; return; }
+  if(!state.outbox || !state.outbox.length){ mirrorToSheet(); return; }
+  flushBusy=true; pmcBadge('saving');
+  try{
+    while(state.outbox.length){
+      await sendOp(state.outbox[0]);
+      state.outbox.shift(); saveOutbox();
+    }
+    pmcBadge('synced'); logSync(SL().slSynced, 'synced'); mirrorToSheet();
+  }catch(err){
+    pmcBadge('offline'); logSync(SL().slSyncFailed, 'failed');
+    clearTimeout(flushRetry); flushRetry=setTimeout(()=>{ if(navigator.onLine) flushOutbox(); }, 15000);
+  }finally{
+    flushBusy=false; if(flushAgain){ flushAgain=false; scheduleFlush(); }
+  }
 }
-function pmcPull(){
-  if(SB_READY()) return fetch(`${SUPABASE_URL}/rest/v1/app_state?id=eq.1&select=data`,{headers:SB_HEADERS()})
-    .then(r=>{if(!r.ok)throw 0;return r.json();}).then(rows=>(rows&&rows[0]&&rows[0].data)||null);
-  if(!GAS_URL.includes('REPLACE-WITH')) return fetch(`${GAS_URL}?key=${encodeURIComponent(GAS_KEY)}`).then(r=>r.ok?r.json():null).catch(()=>null);
-  return Promise.resolve(null);
+
+// ---- Google Sheet mirror (human-readable backup + monthly tabs), debounced ----
+let sheetTimer=null;
+function mirrorToSheet(){
+  if(GAS_URL.includes('REPLACE-WITH')) return;
+  clearTimeout(sheetTimer);
+  sheetTimer=setTimeout(()=>{
+    const payload = { medicines:state.medicines, entries:state.entries, activityLog:state.activityLog,
+      recentMedIds:state.recentMedIds, lastEntryId:state.lastEntryId, lang:state.lang, dark:state.dark };
+    const register = buildRegisterRows(state.entries);
+    fetch(GAS_URL, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({ key:GAS_KEY, ...payload, register }) }).catch(()=>{});
+  }, 1500);
 }
-function pmcPush(payload){
-  const tasks=[];
-  if(SB_READY()) tasks.push(fetch(`${SUPABASE_URL}/rest/v1/app_state?id=eq.1`,{method:'PATCH',
-    headers:{...SB_HEADERS(),'Content-Type':'application/json',Prefer:'return=minimal'},
-    body:JSON.stringify({data:payload,updated_at:new Date().toISOString()})}).then(r=>{if(!r.ok)throw 0;}));
-  if(!GAS_URL.includes('REPLACE-WITH')){ const register=buildRegisterRows(state.entries);
-    tasks.push(fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
-      body:JSON.stringify({key:GAS_KEY,...payload,register})}).catch(()=>{})); }
-  return Promise.all(tasks);
+
+// ---- read the tables into app state ----
+async function fetchFromTables(){
+  const [meds, ents, logs] = await Promise.all([
+    sbGetAll('medicine_stock?select=id,name,stock,usage'),
+    sbGetAll('entries?select=id,medicine_id,med_name,type,qty,date,adjust,created_at'),
+    sbGetAll('activity_log?select=id,ts,summary,cat'),
+  ]);
+  return {
+    medicines: meds.map(m=>({ id:m.id, name:m.name, stock:Number(m.stock)||0, usage:Number(m.usage)||0 })),
+    entries: ents.map(e=>({ id:e.id, medId:e.medicine_id, medName:e.med_name, type:e.type, qty:Number(e.qty)||0, date:e.date, adjust:!!e.adjust, createdAt:e.created_at })),
+    activityLog: logs.map(a=>({ id:a.id, ts:a.ts, summary:a.summary, cat:a.cat })),
+  };
 }
-let pmcTimer=null, pmcBusy=false, pmcAgain=false, pmcRetry=null;
-function pmcScheduleSync(){ if(!navigator.onLine){ pmcBadge('offline'); return; } clearTimeout(pmcTimer); pmcTimer=setTimeout(pmcRunSync,400); }
-function pmcRunSync(){
-  if(!SB_READY() && GAS_URL.includes('REPLACE-WITH')) return;
-  if(!navigator.onLine){ pmcBadge('offline'); return; }
-  if(pmcBusy){ pmcAgain=true; return; }
-  pmcBusy=true; pmcBadge('saving');
-  const dirty=(()=>{try{return localStorage.getItem('pmc_dirty')==='1';}catch(e){return false;}})();
-  pmcPull().then(server=>{
-      if(server && Array.isArray(server.medicines) && server.medicines.length){
-        if(dirty) pmcAdopt(pmcMerge(pmcBlob(), server)); else pmcAdopt(server);
-      }
-      return pmcPush(pmcBlob());
-    }).then(()=>{ try{localStorage.removeItem('pmc_dirty');}catch(e){} pmcBadge('synced'); if(dirty) logSync(SL().slSynced, 'synced'); })
-    .catch(()=>{ pmcBadge('offline'); if(dirty) logSync(SL().slSyncFailed, 'failed'); clearTimeout(pmcRetry); pmcRetry=setTimeout(()=>{if(navigator.onLine)pmcRunSync();},15000); })
-    .finally(()=>{ pmcBusy=false; if(pmcAgain){pmcAgain=false; pmcScheduleSync();} });
+function adoptServer(data){
+  state.medicines = data.medicines;
+  state.entries = data.entries.slice().sort(byCreated);
+  state.activityLog = data.activityLog.slice().sort((a,b)=> (a.ts||'')<(b.ts||'')?-1:((a.ts||'')>(b.ts||'')?1:0));
+  state.lastEntryId = state.entries.length ? state.entries[state.entries.length-1].id : null;
+  recomputeChains();
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(cacheBlob())); }catch(e){}
+  lastSynced = snapshotState();
+  render();
 }
+async function refreshFromServer(){
+  if(!SB_READY() || !navigator.onLine) return;
+  if(state.outbox && state.outbox.length) return flushOutbox(); // never overwrite un-synced local changes
+  pmcBadge('saving');
+  try{ adoptServer(await fetchFromTables()); pmcBadge('synced'); mirrorToSheet(); }
+  catch(err){ pmcBadge('offline'); }
+}
+
 function startAutoSync(){
-  pmcRunSync();
-  window.addEventListener('online', ()=>{ pmcBadge('saving'); logSync(SL().slBackOnline, 'online'); pmcRunSync(); });
-  window.addEventListener('offline', ()=>pmcBadge('offline'));
-  document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && navigator.onLine) pmcRunSync(); });
-  setInterval(()=>{ if(navigator.onLine) pmcRunSync(); }, 60000);
+  state.outbox = loadOutbox();
+  lastSynced = snapshotState();
+  if(state.outbox.length) flushOutbox();
+  refreshFromServer();
+  window.addEventListener('online', ()=>{ pmcBadge('saving'); logSync(SL().slBackOnline, 'online'); flushOutbox().then(refreshFromServer); });
+  window.addEventListener('offline', ()=> pmcBadge('offline'));
+  document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && navigator.onLine) refreshFromServer(); });
+  setInterval(()=>{ if(navigator.onLine) refreshFromServer(); }, 60000);
 }
+
 function pmcBadge(kind){
   let el=document.getElementById('pmcSyncBadge');
   if(!el){ el=document.createElement('div'); el.id='pmcSyncBadge';
@@ -2837,7 +2951,8 @@ function pmcBadge(kind){
   else if(kind==='synced'){ el.textContent=bn?'সংরক্ষিত ✓':'Saved ✓'; el.style.background='#1F7A44'; el.style.opacity='1'; clearTimeout(el._t); el._t=setTimeout(()=>{el.style.opacity='0';},2000); }
   else if(kind==='offline'){ el.textContent=bn?'অফলাইন — পরে সিঙ্ক হবে':'Offline — will sync'; el.style.background='#B23A2E'; el.style.opacity='1'; }
 }
-/* ==== end drop-in ==== */
+/* ==== end per-row data layer ==== */
+
 
 render();
 startAutoSync();

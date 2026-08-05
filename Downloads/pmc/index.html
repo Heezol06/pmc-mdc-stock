@@ -65,7 +65,8 @@ const TRANSLATIONS = {
     dupError:'This medicine already exists',
     dayFilter:'Filter by date', clear:'Clear', entries:'entries', undo:'Undo',
     emptyDaybook:'No entries yet — go to the Entry tab to record your first In/Out.',
-    goEntry:'Go to Entry tab', export:'Export',
+    goEntry:'Go to Entry tab', export:'Export', sheet:'Sheet',
+    details:'Details', detailsSummary:'By date', detailsAll:'All transactions', slSaved:'Saved on this device', slSavedOffline:'Saved offline — will sync when online', slSynced:'Synced to cloud ✓', slSyncFailed:'Sync failed — will retry', slBackOnline:'Back online — syncing', syncTag:'sync', logAdjust:(name,qty,ps)=>`Stock adjustment — ${name} ${qty} (New stock: ${ps})`, recalcBtn:'↻ Fix PS', recalcConfirm:'Recalculate present stock for every medicine from its entry history? Your current stock numbers stay the same — this only repairs inconsistent PS labels. Continue?', recalcDone:'Present stock recalculated', logRecalc:'Recalculated present stock for all medicines', detailsNoTxns:'No In/Out recorded for this medicine yet.', detailsTotals:(i,o)=>`Total In ${i} · Total Out ${o}`, colDate:'Date', colIn:'In (times · qty)', colOut:'Out (times · qty)',
     medCount:'medicines', savedToast:(name,type,qty,ps)=>`${name} — ${type} ${qty} ✓ New PS: ${ps}`,
     undoneToast:'Entry undone', addedToast:(name)=>`${name} added`, usage:(n)=>`×${n}`,
     exportDone:'Excel file downloaded', exportError:'Export failed — check your internet connection',
@@ -104,7 +105,8 @@ const TRANSLATIONS = {
     dupError:'এই ওষুধ ইতিমধ্যে আছে',
     dayFilter:'তারিখ অনুযায়ী ফিল্টার', clear:'মুছুন', entries:'এন্ট্রি', undo:'পূর্বাবস্থায়',
     emptyDaybook:'এখনও কোনো এন্ট্রি নেই — এন্ট্রি ট্যাবে যান।',
-    goEntry:'এন্ট্রি ট্যাবে যান', export:'এক্সপোর্ট',
+    goEntry:'এন্ট্রি ট্যাবে যান', export:'এক্সপোর্ট', sheet:'শিট',
+    details:'বিস্তারিত', detailsSummary:'তারিখ অনুযায়ী', detailsAll:'সব লেনদেন', slSaved:'এই ডিভাইসে সংরক্ষিত', slSavedOffline:'অফলাইনে সংরক্ষিত — অনলাইনে সিঙ্ক হবে', slSynced:'ক্লাউডে সিঙ্ক হয়েছে ✓', slSyncFailed:'সিঙ্ক ব্যর্থ — আবার চেষ্টা হবে', slBackOnline:'আবার অনলাইন — সিঙ্ক হচ্ছে', syncTag:'সিঙ্ক', logAdjust:(name,qty,ps)=>`স্টক সমন্বয় — ${name} ${qty} (নতুন মজুদ: ${ps})`, recalcBtn:'↻ ঠিক করুন', recalcConfirm:'প্রতিটি ওষুধের এন্ট্রি ইতিহাস থেকে বর্তমান মজুদ পুনরায় হিসাব করবেন? আপনার বর্তমান মজুদ একই থাকবে — শুধু ভুল PS লেবেল ঠিক হবে। চালিয়ে যাবেন?', recalcDone:'বর্তমান মজুদ পুনরায় হিসাব হয়েছে', logRecalc:'সব ওষুধের বর্তমান মজুদ পুনরায় হিসাব হয়েছে', detailsNoTxns:'এই ওষুধের জন্য এখনও কোনো ইন/আউট নেই।', detailsTotals:(i,o)=>`মোট ইন ${i} · মোট আউট ${o}`, colDate:'তারিখ', colIn:'ইন (বার · পরিমাণ)', colOut:'আউট (বার · পরিমাণ)',
     medCount:'ওষুধ', savedToast:(name,type,qty,ps)=>`${name} — ${type} ${qty} ✓ নতুন মজুদ: ${ps}`,
     undoneToast:'এন্ট্রি বাতিল হয়েছে', addedToast:(name)=>`${name} যোগ হয়েছে`, usage:(n)=>`×${n}`,
     exportDone:'এক্সেল ফাইল ডাউনলোড হয়েছে', exportError:'এক্সপোর্ট ব্যর্থ হয়েছে — ইন্টারনেট সংযোগ পরীক্ষা করুন',
@@ -1259,6 +1261,7 @@ const GAS_KEY = 'ed1336dec5ab0e0b16a04ef52c45bf2ba3f143cb5ee0eb38';
 //   SUPABASE_ANON_KEY = "anon public" key    (safe client-side: your RLS
 //                       already limits anon to select+update on app_state)
 const SUPABASE_URL = 'https://kacxrmmvusoindisfuao.supabase.co';
+const SHEET_URL = 'https://docs.google.com/spreadsheets/d/1AX5QlT2GplGJOCjFb5k-4ACheEe4VHzbTyjeHhvCYFc/edit?gid=0#gid=0';
 const SUPABASE_ANON_KEY = 'sb_publishable_UVbXENhINIzIgSRoxtFtGA_MBJctYvo';
 const SB_READY = () => !SUPABASE_URL.includes('REPLACE-WITH') && !SUPABASE_ANON_KEY.includes('REPLACE-WITH');
 const SB_HEADERS = () => ({ apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` });
@@ -1397,10 +1400,11 @@ let state = Object.assign({
   tab:'entry', isLoading:true, query:'', showAllList:false,
   sheet:null, sheetMedId:null, entryType:'out', qtyStr:'', dateStr:'',
   addName:'', addStockStr:'', addError:'', dayFilter:'', toast:null,
-  dayDrill:null, dateOverrides:{},
+  dayDrill:null, dateOverrides:{}, detailsMedId:null, monthOverrides:{}, logDateOverrides:{}, syncLog:[],
   editSheet:null, editMedId:null, editEntryId:null,
   editNameStr:'', editStockStr:'', editQtyStr:'', editTypeStr:'out', editDateStr:'', editError:'',
 }, loadState());
+state.syncLog = loadSyncLog();
 
 let pendingFocus = null; // CSS selector to focus after the next render, overriding auto-restore
 let focusStack = []; // stack of selectors for elements that opened nested modals; popped on close
@@ -1429,9 +1433,39 @@ function isEditableEntry(e){
   return !!e.createdAt && (Date.now() - new Date(e.createdAt).getTime()) < EDIT_WINDOW_MS;
 }
 
-function logActivity(summary){
-  state.activityLog.push({ id:'a'+Date.now()+'_'+Math.random().toString(36).slice(2,7), ts:new Date().toISOString(), summary });
+function logActivity(summary, cat){
+  state.activityLog.push({ id:'a'+Date.now()+'_'+Math.random().toString(36).slice(2,7), ts:new Date().toISOString(), summary, cat: cat||'action' });
   if(state.activityLog.length > 2000) state.activityLog = state.activityLog.slice(-2000);
+}
+function SL(){ return TRANSLATIONS[state.lang] || TRANSLATIONS.en; }
+function loadSyncLog(){ try{ const r=localStorage.getItem('pmc_synclog'); const a=r?JSON.parse(r):[]; return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+// Local-only trail of save/sync events. NOT part of the synced blob (separate key),
+// so it never triggers a sync loop and never multiplies across devices.
+function logSync(summary, cat){
+  if(!Array.isArray(state.syncLog)) state.syncLog = loadSyncLog();
+  state.syncLog.push({ id:'s'+Date.now()+'_'+Math.random().toString(36).slice(2,7), ts:new Date().toISOString(), summary, kind:'sync', cat: cat||'save' });
+  if(state.syncLog.length > 500) state.syncLog = state.syncLog.slice(-500);
+  try{ localStorage.setItem('pmc_synclog', JSON.stringify(state.syncLog)); }catch(e){}
+  try{ render(); }catch(e){}
+}
+var LOG_CATS = {
+  in:{label:'IN',bg:'#1F7A44'}, out:{label:'OUT',bg:'#C0392B'}, adjust:{label:'ADJUST',bg:'#B26B00'},
+  editEntry:{label:'EDIT',bg:'#2A6FB0'}, editMed:{label:'MED EDIT',bg:'#6D4AA0'}, addMed:{label:'NEW MED',bg:'#0E7C6B'},
+  delete:{label:'DELETE',bg:'#8A2B22'}, undo:{label:'UNDO',bg:'#6B7280'}, action:{label:'LOG',bg:'#6B7280'},
+  save:{label:'SAVED',bg:'#64748B'}, offline:{label:'OFFLINE',bg:'#C2410C'}, synced:{label:'CLOUD',bg:'#2563EB'},
+  failed:{label:'SYNC FAIL',bg:'#B23A2E'}, online:{label:'ONLINE',bg:'#0EA5E9'},
+};
+function inferLogCat(s){
+  s=String(s||'');
+  if(/^In —/.test(s)) return 'in';
+  if(/^Out —/.test(s)) return 'out';
+  if(/adjustment/i.test(s)) return 'adjust';
+  if(/^Undid/.test(s)) return 'undo';
+  if(/^Deleted/.test(s)) return 'delete';
+  if(/^Added medicine/.test(s)) return 'addMed';
+  if(/^Edited medicine/.test(s)) return 'editMed';
+  if(/^Edited/.test(s)) return 'editEntry';
+  return 'action';
 }
 
 // Recomputes prevStock/stockAfter for every entry of a medicine, in original creation order,
@@ -1479,7 +1513,7 @@ function decorate(m, C, L, lang){
 function computeVM(){
   const { medicines, entries, query, showAllList, tab, dark, lang, sheet, sheetMedId, entryType, qtyStr, dateStr,
     addName, addStockStr, addError, dayFilter, toast, recentMedIds, dayDrill,
-    editSheet, editMedId, editEntryId, editNameStr, editStockStr, editQtyStr, editTypeStr, editDateStr, editError } = state;
+    editSheet, editMedId, editEntryId, editNameStr, editStockStr, editQtyStr, editTypeStr, editDateStr, editError, detailsMedId } = state;
   const C = dark ? DARK : LIGHT;
   const L = TRANSLATIONS[lang];
   const today = todayISO();
@@ -1551,6 +1585,7 @@ function computeVM(){
     return {
       date, dateDisplay: fmtDate(date, lang),
       totalIn: fmtNum(totalIn,lang), totalOut: fmtNum(totalOut,lang), count: fmtNum(rawList.length,lang),
+      rawIn: totalIn, rawOut: totalOut,
       rows,
     };
   });
@@ -1560,6 +1595,31 @@ function computeVM(){
     expanded: (grp.date in state.dateOverrides) ? state.dateOverrides[grp.date] : (grp.date === mostRecentDate),
   }));
   const daybookEmpty = dayGroups.length===0;
+
+  // Group the day groups under collapsible months. Past months collapse; current month stays open.
+  const currentMonthKey = todayISO().slice(0,7);
+  const monthMap = {}; const monthOrder = [];
+  dayGroups.forEach(g=>{
+    const mk = g.date.slice(0,7);
+    let mg = monthMap[mk];
+    if(!mg){ mg = monthMap[mk] = { month:mk, days:[], rawIn:0, rawOut:0 }; monthOrder.push(mk); }
+    mg.days.push(g); mg.rawIn += g.rawIn; mg.rawOut += g.rawOut;
+  });
+  const MONTHS_FULL = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const hasCurrentMonth = monthOrder.indexOf(currentMonthKey) !== -1;
+  const defaultOpenMonth = hasCurrentMonth ? currentMonthKey : (monthOrder[0] || null);
+  const monthGroups = monthOrder.map(mk=>{
+    const mg = monthMap[mk];
+    const parts = mk.split('-'); const yy = parts[0]; const mm = parts[1];
+    const disp = MONTHS_FULL[parseInt(mm,10)-1] + ' ' + yy;
+    return {
+      month: mk,
+      monthDisplay: lang==='bn' ? toBn(disp) : disp,
+      totalIn: fmtNum(mg.rawIn, lang), totalOut: fmtNum(mg.rawOut, lang),
+      days: mg.days,
+      expanded: (mk in state.monthOverrides) ? state.monthOverrides[mk] : (mk === defaultOpenMonth),
+    };
+  });
 
   // Drill-down: individual raw entries for one date+medicine.
   let dayDrillTitle = '', dayDrillRows = [];
@@ -1641,16 +1701,75 @@ function computeVM(){
   const editInBorder = !editOutSelected ? C.primary : C.border;
 
   // Activity log tab.
-  const logRows = state.activityLog.slice().reverse().map(a=>({
-    id: a.id, summary: a.summary,
-    whenDisplay: fmtDate(a.ts.slice(0,10), lang) + ' · ' + fmtTime(a.ts, lang),
+  const allLog = [];
+  state.activityLog.forEach(a=> allLog.push({ id:a.id, ts:a.ts, summary:a.summary, kind:'action', cat:a.cat }));
+  (state.syncLog||[]).forEach(a=> allLog.push({ id:a.id, ts:a.ts, summary:a.summary, kind:'sync', cat:a.cat }));
+  allLog.sort((a,b)=> (a.ts<b.ts?1:(a.ts>b.ts?-1:0)));
+  const logByDate = {}; const logDateOrder = [];
+  allLog.forEach(a=>{
+    const d = (a.ts||'').slice(0,10);
+    if(!logByDate[d]){ logByDate[d]=[]; logDateOrder.push(d); }
+    logByDate[d].push(a);
+  });
+  const mostRecentLogDate = logDateOrder[0] || null;
+  const logGroups = logDateOrder.map(d=>({
+    date: d, dateDisplay: fmtDate(d, lang),
+    countDisplay: fmtNum(logByDate[d].length, lang) + ' ' + L.entries,
+    expanded: (d in state.logDateOverrides) ? state.logDateOverrides[d] : (d === mostRecentLogDate),
+    rows: logByDate[d].map(a=>{
+      const cat = a.cat || (a.kind==='sync' ? 'save' : inferLogCat(a.summary));
+      const cs = LOG_CATS[cat] || LOG_CATS.action;
+      return { id:a.id, summary:a.summary, kind:a.kind, whenDisplay: fmtTime(a.ts, lang), deletable: a.kind==='action', catBg: cs.bg, catLabel: cs.label };
+    }),
   }));
-  const logEmpty = logRows.length===0;
+  const logEmpty = logGroups.length===0;
 
   const toastVisible = !!toast;
   const toastMsg = toast ? toast.msg : '';
   const toastBg = toast && toast.negative ? '#B23A2E' : '#1F7A44';
   const toastColor = '#ffffff';
+
+  // ---- Details sheet: per-date summary + full transaction list for one medicine ----
+  let detailsOpen=false, detailsMedName='', detailsMedStockDisplay='', detailsStockColor='',
+      detailsSummaryRows=[], detailsTxnRows=[], detailsEmpty=true, detailsTotalsText='';
+  if(sheet==='details' && detailsMedId){
+    const dmed = medicines.find(m=>m.id===detailsMedId);
+    if(dmed){
+      detailsOpen = true;
+      detailsMedName = dmed.name;
+      detailsMedStockDisplay = fmtNum(dmed.stock, lang);
+      detailsStockColor = dmed.stock < LOW_STOCK_THRESHOLD ? C.negativeText : C.positiveText;
+      const mine = entries.filter(e=>e.medId===detailsMedId);
+      const chrono = mine.slice().sort((a,b)=>{
+        if(a.date!==b.date) return a.date<b.date?-1:1;
+        const ca=a.createdAt||'', cb=b.createdAt||'';
+        return ca<cb?-1:(ca>cb?1:0);
+      });
+      let totIn=0, totOut=0; const byDate={};
+      chrono.forEach(e=>{
+        const r = byDate[e.date] || (byDate[e.date]={inC:0,inQ:0,outC:0,outQ:0});
+        if(e.type==='in'){ r.inC++; r.inQ+=e.qty; totIn+=e.qty; }
+        else { r.outC++; r.outQ+=e.qty; totOut+=e.qty; }
+      });
+      detailsSummaryRows = Object.keys(byDate).sort((a,b)=> a<b?1:-1).map(d=>{
+        const r=byDate[d];
+        return {
+          dateDisplay: fmtDate(d, lang),
+          inText: r.inC ? `${fmtNum(r.inC,lang)}× · ${fmtNum(r.inQ,lang)}` : '—',
+          outText: r.outC ? `${fmtNum(r.outC,lang)}× · ${fmtNum(r.outQ,lang)}` : '—',
+        };
+      });
+      detailsTxnRows = chrono.slice().reverse().map(e=>({
+        dateDisplay: fmtDate(e.date, lang),
+        isIn: e.type==='in',
+        typeLabel: e.type==='in' ? L.in : L.out,
+        qtyDisplay: (e.type==='in'?'+':'−') + fmtNum(e.qty, lang),
+        stockAfterDisplay: fmtNum(e.stockAfter!=null?e.stockAfter:0, lang),
+      }));
+      detailsEmpty = mine.length===0;
+      detailsTotalsText = L.detailsTotals(fmtNum(totIn,lang), fmtNum(totOut,lang));
+    }
+  }
 
   const isEntryTab = tab==='entry';
   const isDaybookTab = tab==='daybook';
@@ -1675,9 +1794,10 @@ function computeVM(){
     listHeading, noResults, noResultsText: L.noResults(query),
     hasMainRows, mainRows, showToggleBtn, toggleBtnLabel,
     dayFilter, hasDayFilter: !!dayFilter,
-    daybookEmpty, dayGroups,
+    daybookEmpty, dayGroups, monthGroups,
     dayDrillOpen: !!dayDrill, dayDrillTitle, dayDrillRows,
     sheetEntryOpen: sheet==='entry' && !editSheet, sheetAddOpen: sheet==='add' && !editSheet,
+    detailsOpen, detailsMedName, detailsMedStockDisplay, detailsStockColor, detailsSummaryRows, detailsTxnRows, detailsEmpty, detailsTotalsText,
     sheetMedId, sheetMedName, sheetCurrentStockDisplay, sheetStockColor,
     outBg, outText, outBorder, inBg, inText, inBorder,
     qtyStr, dateStr,
@@ -1690,7 +1810,7 @@ function computeVM(){
     editEntryMedName, editQtyStr, editDateStr, editEntrySaveDisabled,
     editOutBg, editOutText, editOutBorder, editInBg, editInText, editInBorder,
     editEntryWarnVisible, editEntryWarnText, editEntryPreview,
-    logRows, logEmpty,
+    logGroups, logEmpty,
     toastVisible, toastMsg, toastBg, toastColor,
   };
 }
@@ -1713,10 +1833,16 @@ function headerHTML(vm){
     </div>
     <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;font-size:13.5px;color:${vm.C.headerMuted}">
       <span>${esc(vm.todayDisplay)} · ${esc(vm.totalCountDisplay)} ${esc(vm.L.medCount)}</span>
-      <button data-action="exportClick" style="display:flex;align-items:center;gap:5px;height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.3);background:rgba(255,255,255,0.08);color:${vm.C.headerText};font-size:13.5px;font-weight:600;cursor:pointer">
-        ${ICON_EXPORT}
-        ${esc(vm.L.export)}
-      </button>
+      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+        <a href="${SHEET_URL}" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;gap:5px;height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.3);background:rgba(255,255,255,0.08);color:${vm.C.headerText};font-size:13.5px;font-weight:600;cursor:pointer;text-decoration:none">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+          ${esc(vm.L.sheet)}
+        </a>
+        <button data-action="exportClick" style="display:flex;align-items:center;gap:5px;height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.3);background:rgba(255,255,255,0.08);color:${vm.C.headerText};font-size:13.5px;font-weight:600;cursor:pointer">
+          ${ICON_EXPORT}
+          ${esc(vm.L.export)}
+        </button>
+      </div>
     </div>
     <div style="display:flex;gap:4px;margin-top:14px">
       <button data-action="setTabEntry" style="flex:1;height:40px;border:none;border-radius:10px 10px 0 0;font-size:14px;font-weight:700;cursor:pointer;background:${vm.entryTabBg};color:${vm.entryTabColor}">${esc(vm.L.tabEntry)}</button>
@@ -1763,13 +1889,16 @@ function entryTabHTML(vm){
       ${vm.hasMainRows ? `
       <div style="display:flex;flex-direction:column;border-radius:12px;overflow:hidden;border:1px solid ${vm.C.border}">
         ${vm.mainRows.map(m=>`
-        <button data-action="openEntry" data-id="${esc(m.id)}" style="display:flex;align-items:center;gap:10px;min-height:46px;padding:7px 14px;border:none;border-bottom:1px solid ${vm.C.border};background:${vm.C.surface};cursor:pointer;text-align:left;width:100%">
-          <div style="flex:1;min-width:0">
-            <div style="font-size:15.5px;font-weight:600;color:${vm.C.text};display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.3">${esc(m.name)}</div>
-            <div style="font-size:12.5px;color:${vm.C.textMuted};margin-top:2px">${esc(m.usageDisplay)}</div>
-          </div>
-          <span style="flex-shrink:0;font-size:14.5px;font-weight:700;padding:4px 10px;border-radius:20px;background:${m.badgeBg};color:${m.badgeText}">${esc(m.stockDisplay)}</span>
-        </button>`).join('')}
+        <div style="display:flex;align-items:stretch;border-bottom:1px solid ${vm.C.border};background:${vm.C.surface}">
+          <button data-action="openEntry" data-id="${esc(m.id)}" style="flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:46px;padding:7px 14px;border:none;background:transparent;cursor:pointer;text-align:left">
+            <div style="flex:1;min-width:0">
+              <div style="font-size:15.5px;font-weight:600;color:${vm.C.text};display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.3">${esc(m.name)}</div>
+              <div style="font-size:12.5px;color:${vm.C.textMuted};margin-top:2px">${esc(m.usageDisplay)}</div>
+            </div>
+            <span style="flex-shrink:0;font-size:14.5px;font-weight:700;padding:4px 10px;border-radius:20px;background:${m.badgeBg};color:${m.badgeText}">${esc(m.stockDisplay)}</span>
+          </button>
+          <button data-action="openDetails" data-id="${esc(m.id)}" aria-label="${esc(vm.L.details)}" style="flex-shrink:0;padding:0 12px;border:none;border-left:1px solid ${vm.C.border};background:${vm.C.surfaceAlt};color:${vm.C.primary};font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">${esc(vm.L.details)}</button>
+        </div>`).join('')}
       </div>` : ''}
 
       ${vm.showToggleBtn ? `<button data-action="toggleShowAll" style="width:100%;height:48px;margin-top:12px;border-radius:10px;border:1px solid ${vm.C.border};background:${vm.C.surfaceAlt};color:${vm.C.text};font-size:15.5px;font-weight:700;cursor:pointer">${esc(vm.toggleBtnLabel)}</button>` : ''}
@@ -1792,29 +1921,41 @@ function daybookTabHTML(vm){
       <button data-action="setTabEntry" style="height:46px;padding:0 18px;border-radius:10px;border:none;background:${vm.C.primary};color:#fff;font-size:15.5px;font-weight:700;cursor:pointer">${esc(vm.L.goEntry)}</button>
     </div>` : ''}
 
-    ${vm.dayGroups.map(grp=>`
-    <div style="margin-bottom:18px">
-      <button data-action="toggleDayGroup" data-id="${esc(grp.date)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:9px 12px;border-radius:10px;background:${vm.C.surfaceAlt};margin-bottom:6px;border:none;cursor:pointer;text-align:left">
-        <span style="display:flex;align-items:center;gap:6px;min-width:0">
-          <span style="display:flex;color:${vm.C.textMuted};transform:rotate(${grp.expanded ? '0' : '-90'}deg);transition:transform .15s;flex-shrink:0">${ICON_CHEVRON}</span>
-          <span style="font-size:14.5px;font-weight:700;color:${vm.C.text};white-space:nowrap">${esc(grp.dateDisplay)}</span>
+    ${vm.monthGroups.map(mg=>`
+    <div style="margin-bottom:20px">
+      <button data-action="toggleMonthGroup" data-id="${esc(mg.month)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:11px 14px;border-radius:12px;background:${vm.C.primary};color:#fff;border:none;cursor:pointer;text-align:left">
+        <span style="display:flex;align-items:center;gap:8px;min-width:0">
+          <span style="display:flex;transform:rotate(${mg.expanded ? '0' : '-90'}deg);transition:transform .15s;flex-shrink:0">${ICON_CHEVRON}</span>
+          <span style="font-size:15.5px;font-weight:700;white-space:nowrap">${esc(mg.monthDisplay)}</span>
         </span>
-        <span style="font-size:13px;color:${vm.C.textMuted};flex-shrink:0">+${esc(grp.totalIn)} / −${esc(grp.totalOut)} · ${esc(grp.count)} ${esc(vm.L.entries)}</span>
+        <span style="font-size:12.5px;opacity:0.92;flex-shrink:0">+${esc(mg.totalIn)} / −${esc(mg.totalOut)}</span>
       </button>
-      ${grp.expanded ? `
-      <div style="display:flex;flex-direction:column;border-radius:12px;overflow:hidden;border:1px solid ${vm.C.border}">
-        ${grp.rows.map(e=>`
-        <div style="display:flex;align-items:center;gap:6px;min-height:44px;border-bottom:1px solid ${vm.C.border};background:${vm.C.surface}">
-          <button data-action="openDayDrill" data-id="${esc(e.drillId)}" style="flex:1;min-width:0;display:flex;align-items:center;gap:10px;height:44px;padding:7px 14px;border:none;background:transparent;cursor:pointer;text-align:left">
-            <div style="flex:1;min-width:0">
-              <div style="font-size:14.5px;font-weight:600;color:${vm.C.text};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.medName)}</div>
-              <div style="font-size:12px;color:${vm.C.textMuted};margin-top:1px">${esc(e.countDisplay)} · ${esc(vm.L.viewEntries)}</div>
-            </div>
-            <span style="font-size:14.5px;font-weight:700;color:${vm.C.text};flex-shrink:0">${esc(e.qtyDisplay)}</span>
-            <span style="font-size:12.5px;color:${e.psColor};min-width:60px;text-align:right;flex-shrink:0">PS ${esc(e.stockAfterDisplay)}</span>
-          </button>
-          ${e.isLast ? `<button data-action="undo" style="height:32px;padding:0 10px;margin-right:10px;border-radius:8px;border:1px solid ${vm.C.border};background:transparent;color:${vm.C.danger};font-size:12.5px;font-weight:700;cursor:pointer;flex-shrink:0">${esc(vm.L.undo)}</button>` : ''}
-        </div>`).join('')}
+      ${mg.expanded ? `<div style="padding-top:10px">
+      ${mg.days.map(grp=>`
+      <div style="margin-bottom:14px">
+        <button data-action="toggleDayGroup" data-id="${esc(grp.date)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:9px 12px;border-radius:10px;background:${vm.C.surfaceAlt};margin-bottom:6px;border:none;cursor:pointer;text-align:left">
+          <span style="display:flex;align-items:center;gap:6px;min-width:0">
+            <span style="display:flex;color:${vm.C.textMuted};transform:rotate(${grp.expanded ? '0' : '-90'}deg);transition:transform .15s;flex-shrink:0">${ICON_CHEVRON}</span>
+            <span style="font-size:14.5px;font-weight:700;color:${vm.C.text};white-space:nowrap">${esc(grp.dateDisplay)}</span>
+          </span>
+          <span style="font-size:13px;color:${vm.C.textMuted};flex-shrink:0">+${esc(grp.totalIn)} / −${esc(grp.totalOut)} · ${esc(grp.count)} ${esc(vm.L.entries)}</span>
+        </button>
+        ${grp.expanded ? `
+        <div style="display:flex;flex-direction:column;border-radius:12px;overflow:hidden;border:1px solid ${vm.C.border}">
+          ${grp.rows.map(e=>`
+          <div style="display:flex;align-items:center;gap:6px;min-height:44px;border-bottom:1px solid ${vm.C.border};background:${vm.C.surface}">
+            <button data-action="openDayDrill" data-id="${esc(e.drillId)}" style="flex:1;min-width:0;display:flex;align-items:center;gap:10px;height:44px;padding:7px 14px;border:none;background:transparent;cursor:pointer;text-align:left">
+              <div style="flex:1;min-width:0">
+                <div style="font-size:14.5px;font-weight:600;color:${vm.C.text};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.medName)}</div>
+                <div style="font-size:12px;color:${vm.C.textMuted};margin-top:1px">${esc(e.countDisplay)} · ${esc(vm.L.viewEntries)}</div>
+              </div>
+              <span style="font-size:14.5px;font-weight:700;color:${vm.C.text};flex-shrink:0">${esc(e.qtyDisplay)}</span>
+              <span style="font-size:12.5px;color:${e.psColor};min-width:60px;text-align:right;flex-shrink:0">PS ${esc(e.stockAfterDisplay)}</span>
+            </button>
+            ${e.isLast ? `<button data-action="undo" style="height:32px;padding:0 10px;margin-right:10px;border-radius:8px;border:1px solid ${vm.C.border};background:transparent;color:${vm.C.danger};font-size:12.5px;font-weight:700;cursor:pointer;flex-shrink:0">${esc(vm.L.undo)}</button>` : ''}
+          </div>`).join('')}
+        </div>` : ''}
+      </div>`).join('')}
       </div>` : ''}
     </div>`).join('')}
   </div>`;
@@ -1983,21 +2124,35 @@ function editEntryHTML(vm){
 function logTabHTML(vm){
   return `
   <div style="padding:16px 16px 110px">
-    <div style="font-size:13px;font-weight:700;color:${vm.C.textMuted};text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px">${esc(vm.L.activityLogHeading)}</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+      <div style="font-size:13px;font-weight:700;color:${vm.C.textMuted};text-transform:uppercase;letter-spacing:0.5px">${esc(vm.L.activityLogHeading)}</div>
+      <button data-action="recalcAllStock" style="font-size:12px;font-weight:700;padding:5px 10px;border-radius:8px;border:1px solid ${vm.C.border};background:${vm.C.surfaceAlt};color:${vm.C.primary};cursor:pointer;white-space:nowrap">${esc(vm.L.recalcBtn)}</button>
+    </div>
     ${vm.logEmpty ? `
     <div style="text-align:center;padding:56px 16px;color:${vm.C.textMuted}">
       <div style="font-size:15.5px;line-height:1.6">${esc(vm.L.emptyLog)}</div>
-    </div>` : `
-    <div style="display:flex;flex-direction:column;border-radius:12px;overflow:hidden;border:1px solid ${vm.C.border}">
-      ${vm.logRows.map(r=>`
-      <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid ${vm.C.border};background:${vm.C.surface}">
-        <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
-          <div style="font-size:14.5px;font-weight:600;color:${vm.C.text}">${esc(r.summary)}</div>
-          <div style="font-size:12.5px;color:${vm.C.textMuted}">${esc(r.whenDisplay)}</div>
-        </div>
-        <button data-action="deleteLogEntry" data-id="${esc(r.id)}" aria-label="${esc(vm.L.deleteEntry)}" style="width:30px;height:30px;border-radius:8px;border:1px solid ${vm.C.border};background:${vm.C.surfaceAlt};color:${vm.C.danger};cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center">${ICON_TRASH}</button>
-      </div>`).join('')}
-    </div>`}
+    </div>` : vm.logGroups.map(g=>`
+    <div style="margin-bottom:14px">
+      <button data-action="toggleLogDay" data-id="${esc(g.date)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:9px 12px;border-radius:10px;background:${vm.C.surfaceAlt};margin-bottom:6px;border:none;cursor:pointer;text-align:left">
+        <span style="display:flex;align-items:center;gap:6px;min-width:0">
+          <span style="display:flex;color:${vm.C.textMuted};transform:rotate(${g.expanded ? '0' : '-90'}deg);transition:transform .15s;flex-shrink:0">${ICON_CHEVRON}</span>
+          <span style="font-size:14.5px;font-weight:700;color:${vm.C.text};white-space:nowrap">${esc(g.dateDisplay)}</span>
+        </span>
+        <span style="font-size:13px;color:${vm.C.textMuted};flex-shrink:0">${esc(g.countDisplay)}</span>
+      </button>
+      ${g.expanded ? `
+      <div style="display:flex;flex-direction:column;border-radius:12px;overflow:hidden;border:1px solid ${vm.C.border}">
+        ${g.rows.map(r=>`
+        <div style="display:flex;align-items:center;gap:9px;padding:10px 12px;border-bottom:1px solid ${vm.C.border};border-left:4px solid ${r.catBg};background:${r.kind==='sync' ? vm.C.surfaceAlt : vm.C.surface}">
+          <span style="flex-shrink:0;font-size:9.5px;font-weight:800;letter-spacing:.4px;padding:3px 7px;border-radius:20px;background:${r.catBg};color:#fff;white-space:nowrap;min-width:50px;text-align:center">${esc(r.catLabel)}</span>
+          <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+            <div style="font-size:14px;font-weight:${r.kind==='sync' ? '500' : '600'};color:${r.kind==='sync' ? vm.C.textMuted : vm.C.text}">${esc(r.summary)}</div>
+            <div style="font-size:12px;color:${vm.C.textMuted}">${esc(r.whenDisplay)}</div>
+          </div>
+          ${r.deletable ? `<button data-action="deleteLogEntry" data-id="${esc(r.id)}" aria-label="${esc(vm.L.deleteEntry)}" style="width:30px;height:30px;border-radius:8px;border:1px solid ${vm.C.border};background:${vm.C.surfaceAlt};color:${vm.C.danger};cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center">${ICON_TRASH}</button>` : ''}
+        </div>`).join('')}
+      </div>` : ''}
+    </div>`).join('')}
   </div>`;
 }
 
@@ -2006,6 +2161,57 @@ function toastHTML(vm){
   <div style="position:fixed;left:50%;transform:translateX(-50%);bottom:20px;z-index:60;max-width:92vw;display:flex;align-items:center;gap:8px;padding:12px 16px;border-radius:12px;background:${vm.toastBg};color:${vm.toastColor};font-size:14.5px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,0.25)">
     ${ICON_CHECK}
     ${esc(vm.toastMsg)}
+  </div>`;
+}
+
+function detailsSheetHTML(vm){
+  return `
+  <div id="modalOverlay" style="position:fixed;inset:0;background:${vm.C.overlay};z-index:40;display:flex;align-items:flex-end;justify-content:center">
+    <div style="width:100%;max-width:540px;background:${vm.C.surface};border-radius:20px 20px 0 0;padding:10px 20px 24px;max-height:88vh;overflow-y:auto">
+      <div style="width:40px;height:4px;background:${vm.C.border};border-radius:2px;margin:0 auto 16px"></div>
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px">
+        <div style="min-width:0">
+          <div style="font-size:18.5px;font-weight:700;color:${vm.C.text};line-height:1.3">${esc(vm.detailsMedName)}</div>
+          <div style="display:flex;align-items:baseline;gap:8px;margin-top:4px">
+            <span style="font-size:20.5px;font-weight:800;color:${vm.detailsStockColor}">${esc(vm.detailsMedStockDisplay)}</span>
+            <span style="font-size:13px;color:${vm.C.textMuted}">${esc(vm.L.currentStock)}</span>
+          </div>
+        </div>
+        <button data-action="closeSheet" style="width:36px;height:36px;border-radius:50%;border:none;background:${vm.C.surfaceAlt};color:${vm.C.text};cursor:pointer;flex-shrink:0;display:flex;align-items:center;justify-content:center">${ICON_CLOSE_MD}</button>
+      </div>
+
+      ${vm.detailsEmpty ? `
+      <div style="text-align:center;padding:36px 16px;color:${vm.C.textMuted};font-size:15px">${esc(vm.L.detailsNoTxns)}</div>
+      ` : `
+      <div style="font-size:13.5px;color:${vm.C.text};font-weight:700;margin-bottom:14px">${esc(vm.detailsTotalsText)}</div>
+
+      <div style="font-size:13px;font-weight:700;color:${vm.C.primary};text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px">${esc(vm.L.detailsSummary)}</div>
+      <div style="border:1px solid ${vm.C.border};border-radius:12px;overflow:hidden;margin-bottom:20px">
+        <div style="display:flex;background:${vm.C.surfaceAlt};font-size:11.5px;font-weight:700;color:${vm.C.textMuted}">
+          <div style="flex:1.1;padding:8px 12px">${esc(vm.L.colDate)}</div>
+          <div style="flex:1;padding:8px 10px;text-align:right;color:${vm.C.positiveText}">${esc(vm.L.colIn)}</div>
+          <div style="flex:1;padding:8px 10px;text-align:right;color:${vm.C.negativeText}">${esc(vm.L.colOut)}</div>
+        </div>
+        ${vm.detailsSummaryRows.map(r=>`
+        <div style="display:flex;font-size:13.5px;color:${vm.C.text};border-top:1px solid ${vm.C.border}">
+          <div style="flex:1.1;padding:9px 12px;font-weight:600;white-space:nowrap">${esc(r.dateDisplay)}</div>
+          <div style="flex:1;padding:9px 10px;text-align:right">${esc(r.inText)}</div>
+          <div style="flex:1;padding:9px 10px;text-align:right">${esc(r.outText)}</div>
+        </div>`).join('')}
+      </div>
+
+      <div style="font-size:13px;font-weight:700;color:${vm.C.primary};text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px">${esc(vm.L.detailsAll)}</div>
+      <div style="border:1px solid ${vm.C.border};border-radius:12px;overflow:hidden">
+        ${vm.detailsTxnRows.map((r,i)=>`
+        <div style="display:flex;align-items:center;gap:10px;padding:9px 12px;${i>0?`border-top:1px solid ${vm.C.border};`:''}">
+          <span style="flex-shrink:0;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:20px;background:${r.isIn?vm.C.positiveBg:vm.C.negativeBg};color:${r.isIn?vm.C.positiveText:vm.C.negativeText}">${esc(r.typeLabel)}</span>
+          <span style="flex:1;min-width:0;font-size:13.5px;color:${vm.C.textMuted};white-space:nowrap">${esc(r.dateDisplay)}</span>
+          <span style="flex-shrink:0;font-size:15px;font-weight:700;color:${r.isIn?vm.C.positiveText:vm.C.negativeText}">${esc(r.qtyDisplay)}</span>
+          <span style="flex-shrink:0;font-size:12.5px;color:${vm.C.textMuted};min-width:40px;text-align:right">${esc(r.stockAfterDisplay)}</span>
+        </div>`).join('')}
+      </div>
+      `}
+    </div>
   </div>`;
 }
 
@@ -2027,6 +2233,7 @@ function buildAppHTML(){
   else if(vm.sheetEntryOpen) modal = entrySheetHTML(vm);
   else if(vm.sheetAddOpen) modal = addSheetHTML(vm);
   else if(vm.dayDrillOpen) modal = dayDrillHTML(vm);
+  else if(vm.detailsOpen) modal = detailsSheetHTML(vm);
   return `
   <div style="min-height:100vh;background:${vm.C.pageBg}">
     <div style="width:100%;min-height:100vh;background:${vm.C.pageBg};position:relative">
@@ -2193,8 +2400,14 @@ const ACTIONS = {
     pendingFocus = '[data-field="qty"]';
     render();
   },
+  openDetails(id){
+    focusStack.push(focusSelectorFor(document.activeElement));
+    state.sheet = 'details'; state.detailsMedId = id;
+    pendingFocus = '[data-action="closeSheet"]';
+    render();
+  },
   closeSheet(){
-    state.sheet = null; state.sheetMedId = null; state.addError = '';
+    state.sheet = null; state.sheetMedId = null; state.detailsMedId = null; state.addError = '';
     pendingFocus = focusStack.pop() || '[data-field="query"]';
     render();
   },
@@ -2208,6 +2421,30 @@ const ACTIONS = {
     const currentlyExpanded = grp ? grp.expanded : false;
     state.dateOverrides = {...state.dateOverrides, [date]: !currentlyExpanded};
     render();
+  },
+  toggleMonthGroup(month){
+    const vm = computeVM();
+    const mg = vm.monthGroups.find(g=>g.month===month);
+    const cur = mg ? mg.expanded : false;
+    state.monthOverrides = {...state.monthOverrides, [month]: !cur};
+    render();
+  },
+  toggleLogDay(date){
+    const vm = computeVM();
+    const g = vm.logGroups.find(x=>x.date===date);
+    const cur = g ? g.expanded : false;
+    state.logDateOverrides = {...state.logDateOverrides, [date]: !cur};
+    render();
+  },
+  recalcAllStock(){
+    const L = TRANSLATIONS[state.lang];
+    if(!confirm(L.recalcConfirm)) return;
+    const ids = {};
+    state.entries.forEach(e=>{ ids[e.medId]=1; });
+    Object.keys(ids).forEach(id=>recalcMedicineChain(id));
+    logActivity(L.logRecalc, 'action');
+    setToast(L.recalcDone, false);
+    persist(); render();
   },
   closeModal(){
     if(state.editSheet){ ACTIONS.closeEdit(); return; }
@@ -2248,7 +2485,7 @@ const ACTIONS = {
     if(state.lastEntryId && removedEntryIds.has(state.lastEntryId)){
       state.lastEntryId = state.entries.length ? state.entries[state.entries.length-1].id : null;
     }
-    logActivity(L.logDeleteMedicine(med.name));
+    logActivity(L.logDeleteMedicine(med.name), 'delete');
     setToast(L.medicineDeletedToast, false);
     state.sheet = null; state.sheetMedId = null; state.editSheet = null; state.editMedId = null;
     pendingFocus = '[data-field="query"]';
@@ -2284,7 +2521,7 @@ const ACTIONS = {
     if(state.lastEntryId===id){
       state.lastEntryId = state.entries.length ? state.entries[state.entries.length-1].id : null;
     }
-    logActivity(L.logDeleteEntry(typeLabel, e.medName, fmtNum(e.qty,lang)));
+    logActivity(L.logDeleteEntry(typeLabel, e.medName, fmtNum(e.qty,lang)), 'delete');
     setToast(L.deletedToast, false);
     persist();
     const remaining = state.entries.some(x=>x.date===date && x.medId===medId);
@@ -2315,7 +2552,7 @@ const ACTIONS = {
     state.entries = entries.filter(e=>e.id!==lastEntryId);
     state.lastEntryId = state.entries.length ? state.entries[state.entries.length-1].id : null;
     const L = TRANSLATIONS[lang];
-    logActivity(L.logUndo(entry.type==='in'?L.in:L.out, entry.medName, fmtNum(entry.qty,lang)));
+    logActivity(L.logUndo(entry.type==='in'?L.in:L.out, entry.medName, fmtNum(entry.qty,lang)), 'undo');
     setToast(L.undoneToast, false);
     persist();
     render();
@@ -2339,7 +2576,7 @@ const ACTIONS = {
     state.query = ''; state.showAllList = false;
     const L = TRANSLATIONS[lang];
     const typeLabel = entryType==='in' ? L.in : L.out;
-    logActivity(L.logEntry(typeLabel, med.name, fmtNum(qty,lang), fmtNum(newStock,lang)));
+    logActivity(L.logEntry(typeLabel, med.name, fmtNum(qty,lang), fmtNum(newStock,lang)), entryType);
     setToast(L.savedToast(med.name, typeLabel, fmtNum(qty,lang), fmtNum(newStock,lang)), newStock<0);
     focusStack.pop(); // discard the opening trigger — after a save, always return to the search field, cleared, for the next entry
     pendingFocus = '[data-field="query"]';
@@ -2360,7 +2597,7 @@ const ACTIONS = {
     const newMed = { id:'m'+Date.now()+'_'+Math.random().toString(36).slice(2,7), name, stock, usage:0 };
     state.medicines.push(newMed);
     const L = TRANSLATIONS[lang];
-    logActivity(L.logAdded(name, fmtNum(stock,lang)));
+    logActivity(L.logAdded(name, fmtNum(stock,lang)), 'addMed');
     state.query = ''; state.sheet = 'entry'; state.sheetMedId = newMed.id; state.entryType = 'out'; state.qtyStr = ''; state.dateStr = todayISO(); state.addError = '';
     setToast(L.addedToast(name), false);
     pendingFocus = '[data-field="qty"]';
@@ -2383,17 +2620,21 @@ const ACTIONS = {
     const oldName = med.name, oldStock = med.stock;
     const parsedStock = parseInt(editStockStr,10);
     const finalStock = isNaN(parsedStock) ? med.stock : parsedStock;
-    medicines[idx] = {...med, name, stock: finalStock};
-    // Shift this medicine's whole entry chain by the same delta, so a later entry edit
-    // (which recalculates from the chain's original baseline) doesn't silently discard this correction.
     const delta = finalStock - oldStock;
-    if(delta !== 0){
-      state.entries.filter(e=>e.medId===editMedId).forEach(e=>{ e.prevStock += delta; e.stockAfter += delta; });
-    }
     const L = TRANSLATIONS[lang];
-    logActivity(oldName===name
-      ? L.logMedEditSame(name, fmtNum(oldStock,lang), fmtNum(finalStock,lang))
-      : L.logMedEditRenamed(oldName, name, fmtNum(oldStock,lang), fmtNum(finalStock,lang)));
+    medicines[idx] = {...med, name, stock: finalStock, updatedAt:new Date().toISOString()};
+    if(oldName !== name){
+      state.entries.forEach(e=>{ if(e.medId===editMedId) e.medName = name; });
+      logActivity(L.logMedEditRenamed(oldName, name, fmtNum(oldStock,lang), fmtNum(finalStock,lang)), 'editMed');
+    }
+    // A manual stock change becomes its OWN adjustment entry (In/Out of the difference)
+    // instead of silently rewriting this medicine's past entries. Keeps every PS truthful.
+    if(delta !== 0){
+      const adj = { id:'e'+Date.now()+'_'+Math.random().toString(36).slice(2,7), date:todayISO(), medId:med.id, medName:name, type:(delta>0?'in':'out'), qty:Math.abs(delta), prevStock:oldStock, stockAfter:finalStock, createdAt:new Date().toISOString(), adjust:true };
+      state.entries.push(adj);
+      state.lastEntryId = adj.id;
+      logActivity(L.logAdjust(name, (delta>0?'+':'−')+fmtNum(Math.abs(delta),lang), fmtNum(finalStock,lang)), 'adjust');
+    }
     state.editSheet = null; state.editMedId = null; state.editError = '';
     setToast(L.editedToast, false);
     pendingFocus = focusStack.pop() || '[data-field="qty"]';
@@ -2416,7 +2657,7 @@ const ACTIONS = {
     const oldQtyDisp = fmtNum(e.qty,lang), newQtyDisp = fmtNum(qty,lang);
     entries[idx] = {...e, qty, type:editTypeStr, date:editDateStr};
     recalcMedicineChain(e.medId);
-    logActivity(L.logEntryEdit(e.medName, oldType, oldQtyDisp, newType, newQtyDisp));
+    logActivity(L.logEntryEdit(e.medName, oldType, oldQtyDisp, newType, newQtyDisp), 'editEntry');
     state.editSheet = null; state.editEntryId = null; state.editError = '';
     setToast(L.editedToast, false);
     pendingFocus = focusStack.pop() || (state.dayDrill ? '[data-action="closeDayDrill"]' : '[data-field="dayFilter"]');
@@ -2515,6 +2756,7 @@ function pmcBlob(){
 }
 function persist(){
   try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(pmcBlob())); localStorage.setItem('pmc_dirty','1'); }catch(e){}
+  logSync(navigator.onLine ? SL().slSaved : SL().slSavedOffline, navigator.onLine ? 'save' : 'offline');
   pmcScheduleSync();
 }
 function pmcNewer(a,b){ const ta=(a&&(a.updatedAt||a.createdAt))||'', tb=(b&&(b.updatedAt||b.createdAt))||''; return tb>ta?b:a; }
@@ -2574,13 +2816,13 @@ function pmcRunSync(){
         if(dirty) pmcAdopt(pmcMerge(pmcBlob(), server)); else pmcAdopt(server);
       }
       return pmcPush(pmcBlob());
-    }).then(()=>{ try{localStorage.removeItem('pmc_dirty');}catch(e){} pmcBadge('synced'); })
-    .catch(()=>{ pmcBadge('offline'); clearTimeout(pmcRetry); pmcRetry=setTimeout(()=>{if(navigator.onLine)pmcRunSync();},15000); })
+    }).then(()=>{ try{localStorage.removeItem('pmc_dirty');}catch(e){} pmcBadge('synced'); if(dirty) logSync(SL().slSynced, 'synced'); })
+    .catch(()=>{ pmcBadge('offline'); if(dirty) logSync(SL().slSyncFailed, 'failed'); clearTimeout(pmcRetry); pmcRetry=setTimeout(()=>{if(navigator.onLine)pmcRunSync();},15000); })
     .finally(()=>{ pmcBusy=false; if(pmcAgain){pmcAgain=false; pmcScheduleSync();} });
 }
 function startAutoSync(){
   pmcRunSync();
-  window.addEventListener('online', ()=>{ pmcBadge('saving'); pmcRunSync(); });
+  window.addEventListener('online', ()=>{ pmcBadge('saving'); logSync(SL().slBackOnline, 'online'); pmcRunSync(); });
   window.addEventListener('offline', ()=>pmcBadge('offline'));
   document.addEventListener('visibilitychange', ()=>{ if(!document.hidden && navigator.onLine) pmcRunSync(); });
   setInterval(()=>{ if(navigator.onLine) pmcRunSync(); }, 60000);
@@ -2591,7 +2833,7 @@ function pmcBadge(kind){
     el.style.cssText='position:fixed;left:12px;bottom:12px;z-index:70;font:600 12px/1 system-ui,sans-serif;padding:7px 12px;border-radius:20px;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.25);transition:opacity .3s;opacity:0';
     document.body.appendChild(el); }
   const bn=state.lang==='bn';
-  if(kind==='saving'){ el.textContent=bn?'সংরক্ষণ হচ্ছে...':'Saving…'; el.style.background='#6B7280'; el.style.opacity='1'; }
+  if(kind==='saving'){ el.textContent=bn?'সংরক্ষণ হচ্ছে…':'Saving…'; el.style.background='#6B7280'; el.style.opacity='1'; }
   else if(kind==='synced'){ el.textContent=bn?'সংরক্ষিত ✓':'Saved ✓'; el.style.background='#1F7A44'; el.style.opacity='1'; clearTimeout(el._t); el._t=setTimeout(()=>{el.style.opacity='0';},2000); }
   else if(kind==='offline'){ el.textContent=bn?'অফলাইন — পরে সিঙ্ক হবে':'Offline — will sync'; el.style.background='#B23A2E'; el.style.opacity='1'; }
 }

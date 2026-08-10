@@ -1301,10 +1301,13 @@ function fmtDate(iso, lang){
   const disp = `${parseInt(d,10)} ${months[parseInt(m,10)-1]} ${y}`;
   return lang==='bn'? toBn(disp) : disp;
 }
+const TZ = 'Asia/Dhaka';
+function isoToLocalDate(iso){
+  if(!iso) return '';
+  return new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ });
+}
 function todayISO(){
-  const d = new Date();
-  const p = x=>String(x).padStart(2,'0');
-  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
+  return new Date().toLocaleDateString('en-CA', { timeZone: TZ });
 }
 function fmtTime(iso, lang){
   if(!iso) return '';

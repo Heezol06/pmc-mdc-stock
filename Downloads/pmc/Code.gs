@@ -13,8 +13,11 @@
 const SECRET = 'ed1336dec5ab0e0b16a04ef52c45bf2ba3f143cb5ee0eb38'; // must match GAS_KEY in index.html
 
 const MED_COLS = ['id', 'name', 'stock', 'usage'];
-const ENTRY_COLS = ['id', 'date', 'medId', 'medName', 'type', 'qty', 'stockAfter', 'prevStock', 'createdAt'];
-const LOG_COLS = ['id', 'ts', 'summary'];
+const ENTRY_COLS = ['id', 'date', 'medId', 'medName', 'type', 'qty', 'stockAfter', 'prevStock', 'createdAt', 'adjust', 'device'];
+const LOG_COLS = ['id', 'ts', 'summary', 'cat', 'device'];
+
+// Styling (same colours as the app)
+const GREEN = '#134E36', GREEN_LIGHT = '#E4F3E7', ZEBRA = '#FAF7EF', BORDER = '#D8D2BC', IN_C = '#186B34', OUT_C = '#A22E22';
 
 function doGet(e) {
   const key = e && e.parameter && e.parameter.key;
@@ -122,6 +125,25 @@ function writeTable(ss, name, cols, records) {
   const rows = [cols].concat(records.map(r => cols.map(c => (r[c] !== undefined && r[c] !== null) ? r[c] : '')));
   ensureSize(sh, rows.length, cols.length);
   sh.getRange(1, 1, rows.length, cols.length).setValues(rows);
+  styleTable(sh, rows.length, cols.length);
+}
+
+// Header row green/bold, borders, zebra stripes, frozen header.
+function styleTable(sh, nRows, nCols) {
+  try {
+    sh.setFrozenRows(1);
+    const head = sh.getRange(1, 1, 1, nCols);
+    head.setFontWeight('bold').setFontColor(GREEN).setBackground(GREEN_LIGHT).setHorizontalAlignment('center').setVerticalAlignment('middle');
+    sh.setRowHeight(1, 28);
+    if (nRows > 1) {
+      const body = sh.getRange(2, 1, nRows - 1, nCols);
+      body.setBackground(null).setFontColor('#1E2622').setFontWeight('normal');
+      sh.getBandings().forEach(b => b.remove());
+      body.applyRowBanding(SpreadsheetApp.BandingTheme.LIGHT_GREY, false, false);
+    }
+    sh.getRange(1, 1, nRows, nCols).setBorder(true, true, true, true, true, true, BORDER, SpreadsheetApp.BorderStyle.SOLID);
+    sh.autoResizeColumns(1, nCols);
+  } catch (err) {}
 }
 
 function readSettings(ss) {
@@ -164,6 +186,34 @@ function writeRegister(ss, register) {
     sh.getRange(1, col).setValue(new Date(d + 'T00:00:00')).setNumberFormat('d-mmm-yy');
     col += 3;
   });
-  sh.getRange(1, col, 2, 1).merge();   // Month Closing Balance (rows 1-2)
+  sh.getRange(1, col, 2, 1).merge();   // Closing Balance (rows 1-2)
   sh.setFrozenRows(2);
+  sh.setFrozenColumns(1);
+
+  // ---- styling ----
+  try {
+    const head = sh.getRange(1, 1, 2, numCols);
+    head.setFontWeight('bold').setFontColor('#FFFFFF').setBackground(GREEN).setHorizontalAlignment('center').setVerticalAlignment('middle').setWrap(true);
+    sh.setRowHeights(1, 2, 26);
+    const body = sh.getRange(3, 1, Math.max(1, rows.length - 2), numCols);
+    body.setFontColor('#1E2622').setFontWeight('normal').setBackground(null).setNumberFormat('#,##0');
+    sh.getRange(3, 1, Math.max(1, rows.length - 2), 1).setNumberFormat('@').setFontWeight('bold');
+    sh.getBandings().forEach(b => b.remove());
+    body.applyRowBanding(SpreadsheetApp.BandingTheme.LIGHT_GREY, false, false);
+    sh.getRange(1, 1, rows.length, numCols).setBorder(true, true, true, true, true, true, BORDER, SpreadsheetApp.BorderStyle.SOLID);
+    // In columns green, Out columns red, PS columns grey
+    for (let i = 0; i < dates.length; i++) {
+      const c = 4 + i * 3;
+      sh.getRange(3, c, rows.length - 2, 1).setFontColor(IN_C).setFontWeight('bold');
+      sh.getRange(3, c + 1, rows.length - 2, 1).setFontColor(OUT_C).setFontWeight('bold');
+      sh.getRange(3, c + 2, rows.length - 2, 1).setFontColor('#525C55');
+      sh.getRange(1, c, rows.length, 3).setBorder(null, true, null, true, null, null, GREEN, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+    }
+    sh.getRange(3, col, rows.length - 2, 1).setFontWeight('bold').setBackground(GREEN_LIGHT);
+    sh.setColumnWidth(1, 240);
+    sh.setColumnWidth(2, 20);
+    sh.setColumnWidth(3, 80);
+    for (let i = 0; i < dates.length * 3; i++) sh.setColumnWidth(4 + i, 52);
+    sh.setColumnWidth(col, 90);
+  } catch (err) {}
 }

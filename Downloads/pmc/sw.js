@@ -2,7 +2,7 @@
    - The app page: network first (always the newest version when online), saved copy when offline.
    - Fonts / Excel library / icons: saved copy first (they rarely change).
    - Supabase and Google Sheet requests are NEVER cached (live data). */
-const CACHE = 'pmc-shell-v2026-11-01.1';
+const CACHE = 'pmc-shell-v2026-12-06.1';
 const SHELL = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './exceljs.min.js'];
 
 self.addEventListener('install', (e) => {

@@ -6,7 +6,7 @@
 <title>PMC Medicine Stock Register</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23134E36'/%3E%3Cpath d='M16 9v14M9 16h14' stroke='%23FFFFFF' stroke-width='3.4' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#134E36">
@@ -259,7 +259,7 @@ const ICON_PRINT = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" 
 const ICON_XLS = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 8l8 8M16 8l-8 8"/></svg>`;
 const LOGO_SVG = `<svg width="30" height="30" viewBox="0 0 32 32" fill="none" style="flex-shrink:0"><rect width="32" height="32" rx="9" fill="#134E36"/><path d="M16 9v14M9 16h14" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round"/></svg>`;
 
-const APP_VERSION = '2026-11-01.1';
+const APP_VERSION = '2026-12-06.1';
 const STORAGE_KEY  = 'pmc_stock_register_v2'; // legacy localStorage cache (now moved to IndexedDB)
 const OUTBOX_KEY   = 'pmc_outbox';            // changes not yet saved to the cloud (small, kept in localStorage)
 const FAILED_KEY   = 'pmc_failed';            // changes the server refused — shown to the user
@@ -306,12 +306,18 @@ function fmtDate(iso, lang){
   return lang==='bn'? toBn(disp) : disp;
 }
 const TZ = 'Asia/Dhaka';
+// Formatters are created ONCE (creating one per call is very slow on phones).
+const FMT_DAY  = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year:'numeric', month:'2-digit', day:'2-digit' });
+const FMT_TIME = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour:'numeric', minute:'2-digit' });
+const _dayCache = new Map(), _timeCache = new Map();
 function isoToLocalDate(iso){
   if(!iso) return '';
-  return new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ });
+  let v = _dayCache.get(iso);
+  if(v===undefined){ v = FMT_DAY.format(new Date(iso)); if(_dayCache.size>20000) _dayCache.clear(); _dayCache.set(iso, v); }
+  return v;
 }
 function todayISO(){
-  return new Date().toLocaleDateString('en-CA', { timeZone: TZ });
+  return FMT_DAY.format(new Date());
 }
 function addDaysISO(iso, n){
   const d = new Date(iso+'T12:00:00Z'); d.setUTCDate(d.getUTCDate()+n);
@@ -321,7 +327,8 @@ function daysBetween(aISO, bISO){ return Math.round((new Date(bISO+'T12:00:00Z')
 // Times are always shown in Dhaka time, whatever the phone's own time zone is.
 function fmtTime(iso, lang){
   if(!iso) return '';
-  const disp = new Date(iso).toLocaleTimeString('en-US', { timeZone: TZ, hour:'numeric', minute:'2-digit' });
+  let disp = _timeCache.get(iso);
+  if(disp===undefined){ disp = FMT_TIME.format(new Date(iso)); if(_timeCache.size>20000) _timeCache.clear(); _timeCache.set(iso, disp); }
   return lang==='bn' ? toBn(disp) : disp;
 }
 function newId(prefix){ return prefix+Date.now()+'_'+Math.random().toString(36).slice(2,7); }
@@ -576,7 +583,7 @@ function computeVM(){
 
   // Daily serial numbers: 1-based, per date, in original creation order (across all medicines).
   const serialByEntryId = {};
-  {
+  if(dayDrill){
     const byDate = {};
     entries.forEach(e=>{ (byDate[e.date] = byDate[e.date]||[]).push(e); });
     Object.keys(byDate).forEach(d=>{ byDate[d].forEach((e,idx)=>{ serialByEntryId[e.id] = idx+1; }); });
@@ -584,17 +591,35 @@ function computeVM(){
 
   const lastEntry = entries.find(e=>e.id===state.lastEntryId);
 
+  // Day book: only worked out while the Day book tab is open (it was rebuilt on every keystroke before).
+  let dayGroups = [], monthGroups = [], daybookEmpty = true;
+  if(tab==='daybook'){
   const filteredEntries = dayFilter ? entries.filter(e=>e.date===dayFilter) : entries;
   const groupsMap = {};
   filteredEntries.forEach(e=>{ (groupsMap[e.date] = groupsMap[e.date]||[]).push(e); });
-  const dayGroupsRaw = Object.keys(groupsMap).sort((a,b)=>b.localeCompare(a)).map(date=>{
-    const rawList = groupsMap[date].slice().reverse(); // newest first
-    const totalIn = rawList.filter(e=>e.type==='in').reduce((s,e)=>s+e.qty,0);
-    const totalOut = rawList.filter(e=>e.type==='out').reduce((s,e)=>s+e.qty,0);
+  const groupDates = Object.keys(groupsMap).sort((a,b)=>b.localeCompare(a));
+  const mostRecentDate = groupDates.length ? groupDates[0] : null;
+  const currentMonthKey = today.slice(0,7);
+  const monthSet = {}; groupDates.forEach(d=>{ monthSet[d.slice(0,7)] = 1; });
+  const defaultOpenMonth = monthSet[currentMonthKey] ? currentMonthKey : (groupDates.length ? groupDates[0].slice(0,7) : null);
+  const monthOpen = mk => (mk in state.monthOverrides) ? state.monthOverrides[mk] : (mk === defaultOpenMonth);
+  dayGroups = groupDates.map(date=>{
+    const rawList = groupsMap[date];
+    let totalIn = 0, totalOut = 0;
+    rawList.forEach(e=>{ if(e.type==='in') totalIn += e.qty; else totalOut += e.qty; });
+    const expanded = (date in state.dateOverrides) ? state.dateOverrides[date] : (date === mostRecentDate);
+    const base = {
+      date, dateDisplay: fmtDate(date, lang),
+      totalIn: fmtNum(totalIn,lang), totalOut: fmtNum(totalOut,lang), count: fmtNum(rawList.length,lang),
+      countText: L.entryCountShort(fmtNum(rawList.length,lang)),
+      rawIn: totalIn, rawOut: totalOut, expanded, rows: [],
+    };
+    if(!expanded || !monthOpen(date.slice(0,7))) return base;   // closed: no need to build its rows
+    const newestFirst = rawList.slice().reverse();
 
     const byMed = {};
     const order = [];
-    rawList.forEach(e=>{
+    newestFirst.forEach(e=>{
       let g = byMed[e.medId];
       if(!g){
         g = { medId:e.medId, medName:e.medName, totalIn:0, totalOut:0, stockAfter:e.stockAfter, count:0 };
@@ -621,23 +646,12 @@ function computeVM(){
       };
     });
 
-    return {
-      date, dateDisplay: fmtDate(date, lang),
-      totalIn: fmtNum(totalIn,lang), totalOut: fmtNum(totalOut,lang), count: fmtNum(rawList.length,lang),
-      countText: L.entryCountShort(fmtNum(rawList.length,lang)),
-      rawIn: totalIn, rawOut: totalOut,
-      rows,
-    };
+    base.rows = rows;
+    return base;
   });
-  const mostRecentDate = dayGroupsRaw.length ? dayGroupsRaw[0].date : null;
-  const dayGroups = dayGroupsRaw.map(grp=>({
-    ...grp,
-    expanded: (grp.date in state.dateOverrides) ? state.dateOverrides[grp.date] : (grp.date === mostRecentDate),
-  }));
-  const daybookEmpty = dayGroups.length===0;
+  daybookEmpty = dayGroups.length===0;
 
   // Group the day groups under collapsible months. Past months collapse; current month stays open.
-  const currentMonthKey = todayISO().slice(0,7);
   const monthMap = {}; const monthOrder = [];
   dayGroups.forEach(g=>{
     const mk = g.date.slice(0,7);
@@ -646,9 +660,7 @@ function computeVM(){
     mg.days.push(g); mg.rawIn += g.rawIn; mg.rawOut += g.rawOut;
   });
   const MONTHS_FULL = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-  const hasCurrentMonth = monthOrder.indexOf(currentMonthKey) !== -1;
-  const defaultOpenMonth = hasCurrentMonth ? currentMonthKey : (monthOrder[0] || null);
-  const monthGroups = monthOrder.map(mk=>{
+  monthGroups = monthOrder.map(mk=>{
     const mg = monthMap[mk];
     const parts = mk.split('-'); const yy = parts[0]; const mm = parts[1];
     const disp = MONTHS_FULL[parseInt(mm,10)-1] + ' ' + yy;
@@ -657,9 +669,10 @@ function computeVM(){
       monthDisplay: lang==='bn' ? toBn(disp) : disp,
       totalIn: fmtNum(mg.rawIn, lang), totalOut: fmtNum(mg.rawOut, lang),
       days: mg.days,
-      expanded: (mk in state.monthOverrides) ? state.monthOverrides[mk] : (mk === defaultOpenMonth),
+      expanded: monthOpen(mk),
     };
   });
+  }
 
   // Drill-down: individual raw entries for one date+medicine.
   let dayDrillTitle = '', dayDrillRows = [];
@@ -744,9 +757,11 @@ function computeVM(){
   const editInText = !editOutSelected ? C.selectedText : C.text;
   const editInBorder = !editOutSelected ? C.primary : C.border;
 
-  // Activity log tab.
+  // Activity log tab: only worked out while the Log tab is open.
+  let logGroups = [], logEmpty = true;
+  if(tab==='log'){
   const allLog = [];
-  state.activityLog.forEach(a=> allLog.push({ id:a.id, ts:a.ts, summary:a.summary, kind:'action', cat:a.cat }));
+  state.activityLog.forEach(a=> allLog.push({ id:a.id, ts:a.ts, summary:a.summary, kind:'action', cat:a.cat, device:a.device }));
   (state.syncLog||[]).forEach(a=> allLog.push({ id:a.id, ts:a.ts, summary:a.summary, kind:'sync', cat:a.cat }));
   allLog.sort((a,b)=> (a.ts<b.ts?1:(a.ts>b.ts?-1:0)));
   const logByDate = {}; const logDateOrder = [];
@@ -756,17 +771,21 @@ function computeVM(){
     logByDate[d].push(a);
   });
   const mostRecentLogDate = logDateOrder[0] || null;
-  const logGroups = logDateOrder.map(d=>({
+  logGroups = logDateOrder.map(d=>{
+    const expanded = (d in state.logDateOverrides) ? state.logDateOverrides[d] : (d === mostRecentLogDate);
+    return {
     date: d, dateDisplay: fmtDate(d, lang),
     countDisplay: L.entryCountShort(fmtNum(logByDate[d].length, lang)),
-    expanded: (d in state.logDateOverrides) ? state.logDateOverrides[d] : (d === mostRecentLogDate),
-    rows: logByDate[d].map(a=>{
+    expanded,
+    rows: !expanded ? [] : logByDate[d].map(a=>{
       const cat = a.cat || (a.kind==='sync' ? 'save' : inferLogCat(a.summary));
       const cs = LOG_CATS[cat] || LOG_CATS.action;
       return { id:a.id, summary:a.summary, kind:a.kind, whenDisplay: fmtTime(a.ts, lang) + (a.device ? ' · ' + a.device : ''), catBg: cs.bg, catLabel: cs.label };
     }),
-  }));
-  const logEmpty = logGroups.length===0;
+    };
+  });
+  logEmpty = logGroups.length===0;
+  }
 
   const toastVisible = !!toast;
   const toastMsg = toast ? toast.msg : '';
@@ -2529,7 +2548,18 @@ function maybeMirrorToSheet(){
 }
 
 // ---- read the tables into app state ----
-async function fetchFromTables(){
+// Speed: downloading EVERY entry on every refresh got slower each day (the history is permanent).
+// Now most refreshes only download rows created in the last few minutes ("delta"), then check the
+// result against the server's own stock numbers. If any medicine does not match (an edit, delete or
+// late offline entry from another phone), a full download is done instead — so the screen can never
+// silently drift from the database. A full download still runs every 15 minutes as a safety net.
+const FULL_REFRESH_EVERY_MS = 15*60*1000;
+const FULL_AT_KEY = 'pmc_full_at';
+let deltaFailures = 0;
+function maxStr(list, key){ let m=''; for(const x of list){ const v=x[key]||''; if(v>m) m=v; } return m; }
+function minusMinutesISO(iso, min){ const t=new Date(iso).getTime(); return isNaN(t) ? null : new Date(t-min*60000).toISOString(); }
+
+async function fetchFull(){
   const since = addDaysISO(todayISO(), -LOG_DAYS_LOADED);
   const [meds, flags, ents, logs] = await Promise.all([
     sbGetAll('medicine_stock?select=id,name,stock,usage'),
@@ -2537,13 +2567,84 @@ async function fetchFromTables(){
     sbGetAll('entries?select=*&order=created_at.asc,id.asc'),
     sbGetAll(`activity_log?select=*&ts=gte.${since}&order=ts.asc,id.asc`),
   ]);
-  const archived = {};
-  flags.forEach(f=>{ archived[f.id] = !!f.archived; });
+  const archived = {}, opening = {};
+  flags.forEach(f=>{ archived[f.id] = !!f.archived; opening[f.id] = Number(f.opening_stock)||0; });
+  writeLS(FULL_AT_KEY, Date.now());
+  // Does "opening + all entries = server stock" hold on the full data? Then quick refreshes are safe
+  // to use; if not (different database maths), quick refreshes are switched off for this session.
+  const net = {};
+  ents.forEach(e=>{ const q=Number(e.qty)||0; net[e.medicine_id] = (net[e.medicine_id]||0) + (e.type==='in' ? q : -q); });
+  deltaFailures = meds.every(m=> (m.id in opening) && (Number(m.stock)||0) === opening[m.id] + (net[m.id]||0)) ? 0 : 99;
   return {
     medicines: meds.map(m=>({ id:m.id, name:m.name, stock:Number(m.stock)||0, usage:Number(m.usage)||0, archived: !!archived[m.id] })),
     entries: ents.map(rowToEntry),
     activityLog: logs.map(a=>({ id:a.id, ts:a.ts, summary:a.summary, cat:a.cat, device:a.device||'' })),
   };
+}
+
+// Returns {unchanged:true} when nothing changed, the merged data when it is safe, or null (→ do a full download).
+async function fetchDelta(){
+  const since = addDaysISO(todayISO(), -LOG_DAYS_LOADED);
+  const entCut = minusMinutesISO(maxStr(state.entries,'createdAt'), 10);
+  if(!entCut) return null;
+  const logMax = maxStr(state.activityLog,'ts');
+  const logCut = (logMax && minusMinutesISO(logMax, 10)) || since;
+  const [meds, flags, ents, logs] = await Promise.all([
+    sbGetAll('medicine_stock?select=id,name,stock,usage'),
+    sbGetAll('medicines?select=*'),
+    sbGetAll(`entries?select=*&created_at=gte.${encodeURIComponent(entCut)}&order=created_at.asc,id.asc`),
+    sbGetAll(`activity_log?select=*&ts=gte.${encodeURIComponent(logCut > since ? logCut : since)}&order=ts.asc,id.asc`),
+  ]);
+  const archived = {}, opening = {};
+  flags.forEach(f=>{ archived[f.id] = !!f.archived; opening[f.id] = Number(f.opening_stock)||0; });
+
+  // merge entries
+  let changed = false;
+  const byId = new Map(state.entries.map(e=>[e.id,e]));
+  ents.map(rowToEntry).forEach(n=>{
+    const o = byId.get(n.id);
+    if(!o || o.type!==n.type || o.qty!==n.qty || o.date!==n.date || o.medId!==n.medId || o.medName!==n.medName || (o.device||'')!==n.device){
+      byId.set(n.id, n); changed = true;
+    }
+  });
+  const entries = changed ? Array.from(byId.values()) : state.entries;
+
+  // safety check: server stock must equal opening + all entries we now hold, for every medicine
+  const net = {};
+  entries.forEach(e=>{ net[e.medId] = (net[e.medId]||0) + entryDelta(e); });
+  for(const m of meds){
+    if(!(m.id in opening)) return null;
+    if((Number(m.stock)||0) !== opening[m.id] + (net[m.id]||0)) return null;
+  }
+  if(meds.length !== state.medicines.length) changed = true;
+
+  // merge activity log (rows are never deleted)
+  const logIds = new Set(state.activityLog.map(a=>a.id));
+  const newLogs = logs.filter(a=>!logIds.has(a.id)).map(a=>({ id:a.id, ts:a.ts, summary:a.summary, cat:a.cat, device:a.device||'' }));
+  if(newLogs.length) changed = true;
+
+  const medicines = meds.map(m=>({ id:m.id, name:m.name, stock:Number(m.stock)||0, usage:Number(m.usage)||0, archived: !!archived[m.id] }));
+  if(!changed){
+    const cur = new Map(state.medicines.map(m=>[m.id,m]));
+    changed = medicines.some(m=>{ const c=cur.get(m.id); return !c || c.name!==m.name || c.stock!==m.stock || c.usage!==m.usage || !!c.archived!==m.archived; });
+  }
+  if(!changed) return { unchanged:true };
+  return {
+    medicines, entries,
+    activityLog: state.activityLog.concat(newLogs).filter(a=>isoToLocalDate(a.ts) >= since),
+  };
+}
+
+async function fetchFromTables(forceFull){
+  const lastFull = Number(readLS(FULL_AT_KEY, 0)) || 0;
+  const useDelta = !forceFull && deltaFailures === 0 && state.entries.length > 0 && state.medicines.length > 0
+                   && (Date.now() - lastFull) < FULL_REFRESH_EVERY_MS;
+  if(useDelta){
+    const d = await fetchDelta();
+    if(d){ deltaFailures = 0; return d; }
+    // something changed elsewhere (edit/delete/late entry) → full download (which re-checks the maths)
+  }
+  return fetchFull();
 }
 function adoptServer(data){
   state.medicines = data.medicines;
@@ -2571,6 +2672,10 @@ async function refreshFromServer(){
     const data = await fetchFromTables();
     if(v!==localVersion || state.outbox.length){            // something was typed while downloading
       refreshSoon(2000);
+    } else if(data.unchanged){                              // nothing new on the server: keep the screen as it is
+      state.lastSyncAt = new Date().toISOString();
+      lastRefreshAt = Date.now();
+      setNet('online');
     } else {
       adoptServer(data);
       lastRefreshAt = Date.now();
